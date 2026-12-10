@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Users · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+{# v5.0: super admin only - add people, change their role, reset password / 2FA, turn off #}
+<div class="page-head ph48">
+  <div><h1>Users</h1>
+    <p class="ph-sub">Everyone signs in with their email, a password and an authenticator code</p></div>
+  <div class="head-right">
+    <nav class="seg"><a class="on" href="/settings/users">Users</a><a href="/settings/roles">Roles</a><a href="/settings/log">Sign-in log</a></nav>
+  </div>
+</div>
+
+{% if new_pw %}{# v5.2.6: the temporary password in its own box with Copy - shown only this once #}
+<section class="card temp-pw-card" role="status">
+  <h3>{{ 'Added: ' if new_pw.added else 'New temporary password for ' }}{{ new_pw.name }}</h3>
+  <p class="small muted">Give them this temporary password. It's shown only this once. At their first sign-in{% if new_pw.email %} with <strong>{{ new_pw.email }}</strong>{% endif %} they choose their own password and set up the authenticator.</p>
+  <div class="temp-pw-row">
+    <input id="temp-pw" class="temp-pw" value="{{ new_pw.pw }}" readonly aria-label="Temporary password" spellcheck="false" autocomplete="off" onfocus="this.select()">
+    <button type="button" class="btn primary" data-copy="temp-pw">Copy</button>
+  </div>
+  <p class="small muted">Tip: paste it in a private / incognito window, so the browser doesn't fill in your own saved password.</p>
+</section>
+{% endif %}
+
+<section class="card">
+  <h3>Add a person</h3>
+  <form method="post" action="/settings/users/add" class="inline-form">
+    <label>Name <input name="full_name" required autocomplete="off"></label>
+    <label>Email <input name="email" type="email" required autocomplete="off" autocapitalize="none"></label>
+    <label>Role <select name="role_id">{% for r in roles %}<option value="{{ r.id }}" {{ 'selected' if r.key == 'dispatcher' }}>{{ r.name }}</option>{% endfor %}</select></label>
+    <button class="btn primary">Add</button>
+  </form>
+  <p class="hint">The app makes a temporary password and shows it once. At the first sign-in they choose their own password and set up the authenticator.</p>
+</section>
+
+<section class="card" style="padding:0;overflow-x:auto">
+<table class="users-tbl">
+  <thead><tr><th>Name</th><th>Role</th><th>2FA</th><th>Last sign-in</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+  <tr id="u{{ u.id }}" class="{{ 'off-row' if not u.active }}">
+    <td><strong>{{ u.full_name or '(not set yet)' }}</strong>{% if u.id == me.id %} <span class="tag">you</span>{% endif %}<br>
+      <span class="small muted">{{ u.email or ('old login “' ~ (u.legacy_username or '') ~ '” — email asked at first sign-in') }}</span></td>
+    <td>{{ u.role_name }}</td>
+    <td>{% if not u.active %}<span class="tag">turned off</span>
+        {% elif u.totp_secret %}<span class="tag s-done">on</span>{% if u.passkeys %} <span class="tag">Face ID</span>{% endif %}
+        {% else %}<span class="tag warn">set up at next sign-in</span>{% endif %}
+        {% if u.must_change_password and u.active %}<br><span class="small muted">temporary password</span>{% endif %}
+        {% if u.locked_until and u.locked_until > now_utc %}<br><span class="small bad">locked after wrong tries</span>{% endif %}</td>
+    <td class="small">{{ u.last_login_at | dt if u.last_login_at else '—' }}</td>
+    <td class="u-acts">
+      <details class="u-more" {{ 'open' if open_id == u.id }}><summary class="btn small">Manage</summary>
+        <div class="u-panel">
+          <form method="post" action="/settings/users/{{ u.id }}/edit" class="inline-form">
+            <label>Name <input name="full_name" value="{{ u.full_name }}" required></label>
+            <label>Email <input name="email" type="email" value="{{ u.email or '' }}" required autocapitalize="none"></label>
+            <label>Role <select name="role_id">{% for r in roles %}<option value="{{ r.id }}" {{ 'selected' if r.id == u.role_id }}>{{ r.name }}</option>{% endfor %}</select></label>
+            <button class="btn small primary">Save</button>
+          </form>
+          <div class="u-btns">
+            <form method="post" action="/settings/users/{{ u.id }}/reset-password" class="inline" onsubmit='return confirm({{ ("Make a new temporary password for " ~ (u.full_name or u.email) ~ "? Their current one stops working.") | tojson }})'><button class="btn small">Reset password</button></form>
+            <form method="post" action="/settings/users/{{ u.id }}/reset-2fa" class="inline" onsubmit='return confirm({{ ("Reset 2FA for " ~ (u.full_name or u.email) ~ "? Their authenticator, recovery codes and Face ID are removed; they set it up again at the next sign-in.") | tojson }})'><button class="btn small">Reset 2FA</button></form>
+            <form method="post" action="/settings/users/{{ u.id }}/sign-out" class="inline"><button class="btn small">Sign out everywhere</button></form>
+            {% if u.id != me.id %}
+            <form method="post" action="/settings/users/{{ u.id }}/active" class="inline"><input type="hidden" name="on" value="{{ 0 if u.active else 1 }}">
+              <button class="btn small">{{ 'Turn off' if u.active else 'Turn on' }}</button></form>
+            {% endif %}
+          </div>
+          {% if u.devices or u.passkeys %}
+          <div class="u-dev">
+            {% for d in u.devices %}<div class="acc-row"><span>Trusted: <strong>{{ d.device }}</strong> <span class="small muted">until {{ d.expires_at | dt('%m/%d') }}</span></span>
+              <form method="post" action="/settings/users/{{ u.id }}/devices/{{ d.id }}/forget" class="inline"><button class="btn small">Remove</button></form></div>{% endfor %}
+            {% for p in u.passkeys %}<div class="acc-row"><span>Face ID: <strong>{{ p.device }}</strong> <span class="small muted">added {{ p.created_at | dt('%m/%d') }}</span></span>
+              <form method="post" action="/settings/users/{{ u.id }}/passkeys/{{ p.id }}/delete" class="inline"><button class="btn small">Remove</button></form></div>{% endfor %}
+          </div>
+          {% endif %}
+          <a class="small" href="/settings/log?user={{ u.id }}">Sign-in log for {{ u.full_name or u.email }}</a>
+        </div>
+      </details>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</section>
+<p class="hint">There must always be one super admin who is turned on. Turned-off users can't sign in; their history stays.</p>
+{% endblock %}

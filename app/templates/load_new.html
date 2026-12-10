@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% from "_macros.html" import combo, combo_options %}
+{% block title %}New load · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/loads/new"{% endblock %}
+{% block content %}
+{# v5.1.1 a load typed in by hand, with an optional rate con PDF (kept on the server) and "Fill in from the PDF" #}
+{{ combo_options('drivers', pick_drivers) }}{{ combo_options('trailers', trailer_opts) }}{{ combo_options('trucks', truck_opts) }}
+{% macro stop_row(i, s) -%}
+<div class="nl-stop" data-stop>
+  <label class="nl-kind">Type
+    <select name="stop_kind_{{ i }}" data-native>
+      <option value="pickup" {{ 'selected' if s.kind == 'pickup' }}>Pickup</option>
+      <option value="drop" {{ 'selected' if s.kind == 'drop' }}>Drop</option></select></label>
+  <label class="nl-name">Company<input name="stop_name_{{ i }}" value="{{ s.name }}" autocomplete="off"></label>
+  <label class="nl-addr">Address<input name="stop_addr_{{ i }}" value="{{ s.addr }}" placeholder="Street, City, ST ZIP" autocomplete="off"></label>
+  <label class="nl-date"><span>Date <b class="req">*</b></span><input type="date" name="stop_date_{{ i }}" value="{{ s.date }}"></label>
+  <div class="nl-appt"><span class="nl-lbl">Appointment <span class="muted">from – to</span></span>
+    <span class="nl-times"><input type="time" name="stop_from_{{ i }}" value="{{ s.t_from }}" aria-label="Appointment from">
+      <span>–</span><input type="time" name="stop_to_{{ i }}" value="{{ s.t_to }}" aria-label="Appointment to (optional)"></span></div>
+  <label class="nl-own nl-po">PO / Ref #<input name="stop_po_{{ i }}" value="{{ s.po }}" autocomplete="off"></label>
+  <label class="nl-own nl-ph">Phone<input name="stop_phone_{{ i }}" value="{{ s.phone }}" inputmode="tel" autocomplete="off"></label>
+  <input type="hidden" name="stop_city_{{ i }}" value="{{ s.city }}"><input type="hidden" name="stop_state_{{ i }}" value="{{ s.state }}">
+  <button type="button" class="nl-x" data-stop-remove title="Remove this stop" aria-label="Remove this stop">×</button>
+</div>
+{%- endmacro %}
+
+<div class="page-head ph48">
+  <div><h1>New load</h1><p class="ph-sub">Type it in, or attach the rate con and let the app fill it in</p></div>
+  <div class="head-right"><a class="btn small" href="{{ next }}">← Back</a></div>
+</div>
+
+{% if errors %}<div class="flash error" role="alert">{% for e in errors %}{{ e }}{% if not loop.last %}<br>{% endif %}{% endfor %}
+  {% if dup %} <a href="/loads/{{ dup.id }}">Open load {{ dup.bill_number }}</a>{% endif %}</div>{% endif %}
+{% if info %}<div class="flash ok" role="status">{{ info }}</div>{% endif %}
+
+<form class="card form nl-form" method="post" action="/loads/new" enctype="multipart/form-data" novalidate>
+  <button name="action" value="create" class="nl-default" tabindex="-1" aria-hidden="true">Create load</button>
+  <input type="hidden" name="pdf_token" value="{{ f.pdf_token }}"><input type="hidden" name="pdf_name" value="{{ f.pdf_name }}">
+
+  <div class="nl-pdf">
+    <h3>Rate con PDF <span class="muted small">optional · kept in the app, not in Google Drive</span></h3>
+    {% if f.pdf_token %}
+    <div class="nl-pdf-row"><span class="nl-file">📄 {{ f.pdf_name }}</span>
+      {% if reader_on %}<button class="btn small primary" name="action" value="fill">Fill in from the PDF</button>{% endif %}
+      <button class="btn small" name="action" value="remove_pdf">Remove</button>
+      <label class="nl-swap small">Other file <input type="file" name="pdf" accept="application/pdf,.pdf"></label></div>
+    {% else %}
+    <div class="nl-pdf-row"><input type="file" name="pdf" accept="application/pdf,.pdf" aria-label="Rate con PDF">
+      {% if reader_on %}<button class="btn small primary" name="action" value="fill">Fill in from the PDF</button>{% endif %}</div>
+    <p class="small muted">Up to {{ max_mb }} MB.{% if reader_on %} "Fill in" reads it like the rate cons in Drive - check what it found.{% endif %}</p>
+    {% endif %}
+  </div>
+
+  <h3>Load</h3>
+  <div class="nl-grid">
+    <div class="field-lbl">Driver
+      {{ combo('driver_id', 'drivers', 'Driver', 'Search driver…', extras=[('', '— Unassigned —', 'pick the driver later')],
+               value=(f.driver_id | int if f.driver_id else ''),
+               current=(pick_drivers | selectattr('id', 'equalto', f.driver_id | int) | first) if f.driver_id else none) }}
+    </div>
+    <div class="field-lbl">Truck
+      {{ combo('truck_id', 'trucks', 'Truck', 'Search truck #…', extras=[('', 'Automatic', "the driver's truck on the pickup date")],
+               value=(f.truck_id | int if f.truck_id else ''),
+               current=(truck_opts | selectattr('id', 'equalto', f.truck_id | int) | first) if f.truck_id else none) }}
+    </div>
+    <div class="field-lbl">Trailer
+      {{ combo('trailer_id', 'trailers', 'Trailer', 'Search trailer # or place…', extras=[('', 'Automatic', "the driver's trailer on the pickup date")],
+               value=(f.trailer_id | int if f.trailer_id else ''),
+               current=(trailer_opts | selectattr('id', 'equalto', f.trailer_id | int) | first) if f.trailer_id else none) }}
+    </div>
+    <label><span>Freight bill # / Load # <b class="req">*</b></span><input name="bill" value="{{ f.bill }}" autocomplete="off"></label>
+    <label>Customer ref / PO #<input name="ref" value="{{ f.ref }}" autocomplete="off"></label>
+    <label>Broker<input name="broker" value="{{ f.broker }}"></label>
+    <label class="nl-mc">Broker MC #<input name="broker_mc" value="{{ f.broker_mc }}" inputmode="numeric" autocomplete="off" data-otr-mc>
+      <span class="small otr-mc-ans" data-otr-mc-ans aria-live="polite"></span></label>
+    <label><span>Rate (USD) <b class="req">*</b></span><input name="rate" value="{{ f.rate }}" inputmode="decimal" placeholder="0.00"></label>
+    <label>Weight (lbs)<input name="weight" value="{{ f.weight }}" inputmode="decimal"></label>
+    <p class="small muted nl-miles">Miles and the map are worked out from the addresses.</p>
+  </div>
+
+  {# v5.3.22 (owner): we are the broker and the carrier - the app makes the RC, a BOL per drop and the invoice #}
+  <label class="check nl-own-sw"><input type="checkbox" name="own_load" value="1" {{ 'checked' if f.own_load }}>
+    <span><strong>Our own load - we are the broker</strong> <span class="small muted">the app makes the rate confirmation, a BOL for each drop and the invoice</span></span></label>
+  <div class="nl-own nl-grid nl-own-box">
+    <label><span>Customer (bill to) <b class="req">*</b></span><input name="cust_name" value="{{ f.cust_name }}" autocomplete="off"></label>
+    <label>Customer phone<input name="cust_phone" value="{{ f.cust_phone }}" inputmode="tel" autocomplete="off"></label>
+    <label class="nl-wide">Customer address<input name="cust_addr" value="{{ f.cust_addr }}" placeholder="Street, City, ST ZIP" autocomplete="off"></label>
+    <label>Commodity<input name="commodity" value="{{ f.commodity }}" placeholder="Packaged dry groceries"></label>
+    <label>Pieces / pallets<input name="pieces" value="{{ f.pieces }}" placeholder="22 pallets"></label>
+    <label>Equipment<input name="equipment" value="{{ f.equipment }}" list="nl-equip" placeholder="53' dry van"></label>
+    <label>Temperature<input name="temp_req" value="{{ f.temp_req }}" placeholder="34 °F continuous (reefer)"></label>
+    <label class="nl-wide">Special instructions <span class="small muted">(printed on the RC and BOL)</span><textarea name="doc_note" rows="2" maxlength="1000">{{ f.doc_note }}</textarea></label>
+    <datalist id="nl-equip"><option value="53' dry van"><option value="53' reefer"><option value="48' flatbed"><option value="Step deck"></datalist>
+  </div>
+
+  <h3>Stops <span class="muted small">in driving order · at least one pickup and one drop</span></h3>
+  <div class="nl-stops" data-stops>
+    {% for s in f.stops %}{{ stop_row(loop.index0, s) }}{% endfor %}
+  </div>
+  <template id="nl-stop-tpl">{{ stop_row('__i__', {'kind': 'drop', 'name': '', 'addr': '', 'date': '', 't_from': '', 't_to': '', 'city': '', 'state': '', 'po': '', 'phone': ''}) }}</template>
+  <button type="button" class="btn small" data-stop-add>＋ Add a stop</button>
+
+  <h3>Note for the driver <span class="muted small">optional · goes with Send to driver</span></h3>
+  <textarea name="note" rows="2" maxlength="1000" class="nl-note" placeholder="e.g. Call 30 min before arrival, lumper paid by receiver">{{ f.note }}</textarea>
+
+  <div class="nl-actions">
+    <button class="btn primary" name="action" value="create">Create load</button>
+    {% if can('dispatch', 'edit') %}<button class="btn" name="action" value="send">Create &amp; send to driver</button>{% endif %}
+    <span class="small muted">Then it opens like any other load. Typed-in loads are never changed by a rate con read later.</span>
+  </div>
+</form>
+<script>
+(function () {
+  var box = document.querySelector('[data-stops]'), tpl = document.getElementById('nl-stop-tpl');
+  var n = box.querySelectorAll('[data-stop]').length + 1;
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-stop-add]')) {
+      var html = tpl.innerHTML.replace(/__i__/g, String(n++) + '0');
+      box.insertAdjacentHTML('beforeend', html);
+      var last = box.lastElementChild, inp = last && last.querySelector('input[name^="stop_name_"]');
+      if (inp) inp.focus();
+    }
+    var x = e.target.closest('[data-stop-remove]');
+    if (x) {
+      if (box.querySelectorAll('[data-stop]').length > 1) x.closest('[data-stop]').remove();
+      else x.closest('[data-stop]').querySelectorAll('input:not([type=hidden])').forEach(function (i) { i.value = ''; });
+    }
+  });
+})();
+</script>
+{% endblock %}

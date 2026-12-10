@@ -1,0 +1,16 @@
+{% extends "driver/_base.html" %}
+{% block title %}Welcome · Freight{% endblock %}
+{% block heading %}You're in{% endblock %}
+{% block main %}
+<section class="dapp-card">
+  <h2 class="dapp-h0">Face ID is set up ✓</h2>
+  <p>From now on you sign in with one look. One more step makes it an app on your phone:</p>
+  <ol class="dapp-steps">
+    <li><strong>iPhone:</strong> in Safari tap <span class="dapp-key">Share <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/></svg></span>,
+      then <span class="dapp-key">Add to Home Screen</span>, then <strong>Add</strong>.</li>
+    <li><strong>Android:</strong> in Chrome tap <span class="dapp-key">⋮</span>, then <span class="dapp-key">Install app</span>.</li>
+    <li>Open <strong>Freight</strong> from your home screen next time.</li>
+  </ol>
+</section>
+<a class="dapp-btn dapp-wide dapp-primary" href="/d/today{{ q }}">Open my loads</a>
+{% endblock %}

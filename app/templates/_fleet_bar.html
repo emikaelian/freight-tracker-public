@@ -1,0 +1,10 @@
+{# v5.3.23: Trucks / Trailers - Active · Parked · Retired · All + search (filters the rows on the page) #}
+{% set day_q = ['day=' ~ tday.isoformat()] if tab == 'trailers' and not tday_is_today else [] %}
+<div class="fl-bar">
+  <nav class="seg fl-show" aria-label="Show">
+    {% for k, label in [('active', 'Active'), ('parked', 'Parked'), ('retired', 'Retired'), ('all', 'All')] %}{% set qs = (['show=' ~ k] if k != 'active' else []) + day_q %}
+    <a href="/fleet/{{ tab }}{{ ('?' ~ qs | join('&')) if qs }}" class="{{ 'on' if show == k }}"{% if show == k %} aria-current="page"{% endif %}>{{ label }} <span class="count">{{ show_counts[k] }}</span></a>
+    {% endfor %}
+  </nav>
+  <input type="search" class="fl-q" data-row-filter="#fl-{{ tab }}" placeholder="Search {{ 'unit #' if tab == 'trucks' else 'trailer #' }}, VIN, plate, driver…" aria-label="Search" autocomplete="off">
+</div>

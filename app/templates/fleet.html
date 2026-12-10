@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "_macros.html" import live_open %}
+{% block head %}{% if tab == 'map' %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css"><script src="/static/vendor/leaflet/leaflet.js"></script>{% endif %}{% endblock %}
+{% block title %}Fleet · Freight Tracker{% endblock %}
+{# v5.3.10: the map tab keeps its own page (the map is made once) #}
+{% block main_attrs %}{% if tab != 'map' %} data-soft="/fleet/drivers /fleet/trucks /fleet/trailers"{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ {'map': 'Fleet map', 'drivers': 'Drivers', 'trucks': 'Trucks', 'trailers': 'Trailers'}[tab] }}
+  {% if tab != 'map' %}<small>{{ {'drivers': n_drivers, 'trucks': n_trucks, 'trailers': n_trailers}[tab] }} active</small>{% endif %}</h1></div>
+<nav class="tabs fleet-tabs" aria-label="Fleet">
+  <a href="/fleet/map" class="{{ 'on' if tab == 'map' }}">Map</a>
+  <a href="/fleet/drivers" class="{{ 'on' if tab == 'drivers' }}">Drivers<span class="count">{{ n_drivers }}</span></a>
+  <a href="/fleet/trucks" class="{{ 'on' if tab == 'trucks' }}">Trucks<span class="count">{{ n_trucks }}</span></a>
+  <a href="/fleet/trailers" class="{{ 'on' if tab == 'trailers' }}">Trailers<span class="count">{{ n_trailers }}</span></a>
+</nav>
+{% if tab == 'map' %}
+  {% if not eld_conns %}
+  <div class="card" style="max-width:760px">
+    <h3>Live map</h3>
+    <p style="margin:0 0 8px">Truck positions appear here once an ELD is connected (GTG ELD, Sharp ELD). The map uses OpenStreetMap — no extra key needed.</p>
+    <a class="btn primary small" href="/settings/eld">Connect an ELD</a>
+  </div>
+  {% else %}
+  {% macro fm_row(t, kind) -%}
+  <button type="button" class="fm-item {{ kind }}" data-unit="{{ t.unit_number }}" data-truck="{{ t.id }}"
+          data-tone="{{ 'park' if kind == 'parked' else ('off' if kind == 'off' else ('grey' if t.stale else ('move' if t.moving else 'stop'))) }}"
+          {% if t.pos and t.pos.lat is not none and kind != 'off' %}data-lat="{{ t.pos.lat }}" data-lng="{{ t.pos.lng }}"{% endif %}
+          data-driver="{{ t.driver or '' }}" data-driver-id="{{ t.driver_id or '' }}" data-eld="{{ t.eld or '' }}"
+          data-status="{{ ('Parked' ~ (' · ' ~ t.park_reason if t.park_reason) ~ (' · back ' ~ t.park_until.strftime('%a %m/%d') if t.park_until)) if kind == 'parked' else ('Off' if kind == 'off' else t.status) }}"
+          data-place="{{ t.pos.place if t.pos and t.pos.place else '' }}" data-odo="{{ t.odo }}" data-fuel="{{ t.fuel }}" data-seen="{{ t.seen or '—' }}"
+          data-load="{{ t.load.text if t.load else 'No load booked' }}" data-load-id="{{ t.load.id if t.load else '' }}"
+          data-short="{{ t.short }}"
+          {% if t.hos %}data-hos-st="{{ t.hos.status_text }}" data-hos-since="{{ ('for ' ~ t.hos.since_short ~ ' · since ' ~ t.hos.since_at) if t.hos.since_at else '' }}"
+          data-hos-d="{{ t.hos.drive_hm }}" data-hos-s="{{ t.hos.shift_hm }}" data-hos-c="{{ t.hos.cycle_hm }}" data-hos-b="{{ t.hos.break_hm }}"
+          data-hos-level="{{ t.hos.level }}"{% endif %}
+          data-warn="{{ t.warn_text }}" data-warn-level="{{ t.warn_level }}"
+          data-search="{{ (t.unit_number ~ ' ' ~ (t.driver or '') ~ ' ' ~ (t.pos.place if t.pos and t.pos.place else '')) | lower }}">
+    <strong class="mono">{{ t.unit_number }}</strong>
+    <span class="fm-item-mid">
+      <span class="fm-l1"><span class="fm-item-drv">{{ t.driver or 'no driver' }}</span><span class="small muted fm-place">{{ t.pos.place if t.pos and t.pos.place else '—' }}{{ ' · ' ~ t.seen if t.seen }}</span></span>
+      <span class="fm-l2"><span class="fm-line"><b>Truck:</b> <span class="fm-st-t {{ 'grey' if t.stale or kind != 'active' else ('move' if t.moving else 'stop') }}">{{ 'Parked' if kind == 'parked' else ('Off' if kind == 'off' else t.status) }}</span></span>
+      {% if t.hos %}<span class="fm-line hos-mini {{ t.hos.level }}"><b>Log:</b> {{ t.hos.log }}</span>{% endif %}
+      {% if t.hos_warn %}<span class="fm-warn-ico {{ t.hos_warn[0][0] }}" title="{{ t.hos_warn | map(attribute=1) | join(' · ') }}">⚠</span>{% endif %}</span>
+      {% for lv, w in t.hos_warn %}<span class="hos-warn {{ lv }}">⚠ {{ w }}</span>{% endfor %}</span>
+  </button>
+  {%- endmacro %}
+  <div class="fm-page" id="fm-page">
+    <div id="fleet-map" aria-label="Map of trucks"></div>
+
+    <div class="fm-top">
+      <div class="fm-search">
+        <input type="search" id="fm-q" placeholder="Find a truck or driver…" autocomplete="off" aria-label="Find a truck or driver">
+        <div class="fm-results" id="fm-results" role="listbox" hidden></div>
+      </div>
+      <div class="fm-pins" role="group" aria-label="Pins show">
+        <span>Pins</span><button type="button" data-fm-pins="unit">Truck #</button><button type="button" data-fm-pins="name">Driver</button><button type="button" data-fm-pins="both">Both</button>
+      </div>
+      <div class="fm-filters" role="group" aria-label="Show">
+        <button type="button" data-fm-filter="all" aria-pressed="true" class="on">All <span>{{ fleet.active | length }}</span></button>
+        <button type="button" data-fm-filter="move" aria-pressed="false">Moving <span>{{ fleet.active | selectattr('moving') | list | length }}</span></button>
+        <button type="button" data-fm-filter="stop" aria-pressed="false">Stopped <span>{{ fleet.active | rejectattr('moving') | rejectattr('stale') | list | length }}</span></button>
+        <button type="button" data-fm-filter="grey" aria-pressed="false">No data <span>{{ fleet.active | selectattr('stale') | list | length }}</span></button>
+        <button type="button" data-fm-filter="park" aria-pressed="false">Parked <span>{{ fleet.parked | length }}</span></button>
+      </div>
+      <span class="fm-gap"></span>
+      <button type="button" class="fm-btn" id="fm-list-btn" aria-expanded="false">☰ List</button>
+      <button type="button" class="fm-btn" id="fm-full-btn" title="Full screen (Esc to leave)">⤢ Full screen</button>
+    </div>
+
+    <section class="fm-card" id="fm-card" hidden aria-live="polite">
+      <div class="fm-card-top"><strong class="mono fm-c-unit"></strong><span class="eld-tag fm-c-eld"></span><span class="fm-st fm-c-st"></span>
+        <button type="button" class="fm-x" id="fm-close" aria-label="Close">×</button></div>
+      <span><a class="fm-c-driver" href="#"></a> <span class="fm-c-place muted"></span></span>
+      <div class="fm-c-grid"><span><small>Odometer</small><b class="fm-c-odo"></b></span><span><small>Fuel</small><b class="fm-c-fuel"></b></span><span><small>Seen</small><b class="fm-c-seen"></b></span></div>
+      <div class="fm-c-log" hidden>
+        <span class="fm-c-log-h">Driver's log (Sharp ELD)</span>
+        <span class="fm-c-log-st"><i class="fm-c-dot"></i><strong class="fm-c-hst"></strong> <span class="fm-c-hsince muted"></span></span>
+        <div class="fm-c-clocks"><span><small>Driving</small><b class="fm-c-hd"></b></span><span><small>Shift</small><b class="fm-c-hs"></b></span><span><small>Cycle</small><b class="fm-c-hc"></b></span><span><small>Break in</small><b class="fm-c-hb"></b></span></div>
+      </div>
+      <span class="fm-c-warn hos-warn" hidden></span>
+      <span class="fm-c-load"></span>
+      <span class="fm-c-actions"><a class="btn small fm-c-loadbtn" href="#">Open load</a><a class="btn small fm-c-drvbtn" href="#">Driver page</a>
+        <button type="button" class="btn small" id="fm-park-btn" style="margin-left:auto">⋯ Park / Turn off</button></span>
+      <form method="post" action="#" class="park-form fm-park" id="fm-park" hidden>
+        <input type="hidden" name="next" value="/fleet/map">
+        <label>Why<select name="reason">{% for r_ in park_reasons %}<option>{{ r_ }}</option>{% endfor %}</select></label>
+        <label>Other<input name="other" placeholder="if Other"></label>
+        <label>Back on<input type="date" name="until"></label>
+        <span class="pc-actions"><button class="btn small" name="action" value="off" title="Sold or retired: no more ELD data, history kept">Turn off</button>
+          <button class="btn small" name="action" value="back" id="fm-back-btn" hidden>Back now</button>
+          <button class="btn small primary" name="action" value="park">Park</button></span>
+      </form>
+    </section>
+
+    <aside class="fm-list" id="fm-list" hidden>
+      <div class="fm-list-head"><strong id="fm-list-title">Trucks</strong><span class="small muted">updates every minute{% if fleet.unlinked %} · <a href="/settings/eld#link">{{ fleet.unlinked }} not linked</a>{% endif %}</span></div>
+      <div id="fleet-live" class="fm-list-body" hx-get="/fleet/map" hx-trigger="every 60s [!document.querySelector('.fm-park:not([hidden])')], refresh from:body" hx-select="#fleet-live" hx-swap="outerHTML">
+        {% for t in fleet.active %}{{ fm_row(t, 'active') }}{% else %}<p class="muted" style="padding:12px">No trucks yet.</p>{% endfor %}
+        {% if fleet.parked or fleet.off %}<div class="fm-list-sep">Parked ({{ fleet.parked | length }}) · Off ({{ fleet.off | length }})</div>{% endif %}
+        {% for t in fleet.parked %}{{ fm_row(t, 'parked') }}{% endfor %}
+        {% for t in fleet.off %}{{ fm_row(t, 'off') }}{% endfor %}
+      </div>
+    </aside>
+  </div>
+  {% endif %}
+{% elif tab == 'trucks' %}{% include "_fleet_trucks.html" %}
+{% elif tab == 'trailers' %}{% include "_fleet_trailers.html" %}
+{% else %}{% include "_fleet_drivers.html" %}{% endif %}
+{% endblock %}

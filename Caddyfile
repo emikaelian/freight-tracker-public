@@ -1,0 +1,5 @@
+{$APP_DOMAIN:app.example.com} {
+    # Open to everyone - the app's own sign-in (password + authenticator code / Face ID) protects it.
+    encode zstd gzip
+    reverse_proxy web:8000
+}

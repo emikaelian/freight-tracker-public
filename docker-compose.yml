@@ -1,0 +1,85 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: freight
+      POSTGRES_USER: freight
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U freight -d freight"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  collector:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "app.collector"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://freight:${POSTGRES_PASSWORD}@db:5432/freight
+      GOOGLE_CREDENTIALS_FILE: /secrets/service-account.json
+    volumes:
+      - ./secrets:/secrets:ro     # v5.3.0: the whole folder (service-account.json + backup-service-account.json)
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # v4.4.0: Telegram bot + email inbox (BOLs from drivers). Does nothing until they're set up in .env.
+  messenger:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "app.messenger"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://freight:${POSTGRES_PASSWORD}@db:5432/freight
+      GOOGLE_CREDENTIALS_FILE: /secrets/service-account.json
+    volumes:
+      - ./secrets:/secrets:ro     # v5.3.0: the whole folder (service-account.json + backup-service-account.json)
+      - appdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://freight:${POSTGRES_PASSWORD}@db:5432/freight
+      GOOGLE_CREDENTIALS_FILE: /secrets/service-account.json
+    volumes:
+      - ./secrets:/secrets:ro     # v5.3.0: the whole folder (service-account.json + backup-service-account.json)
+      - appdata:/data          # v4.4.0: BOL PDFs (back this up with the database)
+    # v5.0: reached only through Caddy (HTTPS) - no port on the server itself.
+    # On the laptop, docker-compose.override.yml opens localhost:8000 (copy docker-compose.override.example.yml).
+    expose:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # v5.0: HTTPS for APP_DOMAIN (certificate from Let's Encrypt, renewed by itself). See Caddyfile.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"        # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # certificates - keep this volume
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  pgdata:
+  appdata:
+  caddy_data:
+  caddy_config:

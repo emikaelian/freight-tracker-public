@@ -1,0 +1,142 @@
+{# v4.8: the fuel days and the deductions & bonuses of one check - on Settlements (board BD) and on Fuel reports (board BH).
+   sh = money.sheet(), nxt = where to come back to after a change, others = drivers a fuel line can move to. #}
+
+{% macro fuel_days(sh, week, nxt, others=[], open=False) -%}
+{% set t = sh.t %}{% set locked = not sh.live %}
+{% set n_days = sh.fuel | map(attribute='day') | unique | list | length %}
+<details class="fuel48" {{ 'open' if open or not sh.fuel }}>
+  <summary class="fuel-sum">
+    <span class="fs-arrow">▸</span>
+    <span class="fs-t">{% if sh.fuel %}{{ sh.fuel | length }} purchase{{ 's' if sh.fuel | length != 1 }} · {{ n_days }} day{{ 's' if n_days != 1 }} · fuel <strong>{{ t.fuel | money }}</strong> · DEF {{ t.def | money }} · cash adv. {{ t.cash_adv | money }}{% if t.fees %} · <span class="fee-t">fees {{ t.fees | money }}</span>{% endif %}{% else %}<span class="muted">No fuel lines yet — the fuel report puts them here, or add one by hand</span>{% endif %}</span>
+    {% if t.dead_head %}<span class="fs-dh">dead head +{{ t.dead_head | money }}</span>{% endif %}
+  </summary>
+  <div class="fuel-days">
+    <div class="table-scroll"><table class="sheet-table">
+      <thead><tr><th>Day</th><th>Where</th><th class="r">Fuel</th><th class="r">DEF</th><th class="r">Cash adv.</th><th class="r">Fee</th><th class="r">Dead head</th><th class="no-print"></th></tr></thead>
+      <tbody>
+      {% for x in sh.fuel %}
+        <tr><td class="nowrap">{{ x.day | d('%a %m/%d') if x.day else '' }}{% if x.edited %} <span class="row-tag edited-tag" title="{{ x.note or 'changed by hand' }}">edited</span>{% elif x.note %} <span class="small muted" title="{{ x.note }}">✎</span>{% endif %}</td>
+          <td class="where" {% if x.detail %}title="{% for y in x.detail %}{{ y.item }} · {{ y.where }}{% if y.gal and y.gal != '0.000' %} · {{ y.gal }} gal × ${{ y.price }}{% endif %} · ${{ y.gross }}{% if y.fee != '0.00' %} + fee ${{ y.fee }}{% endif %}{% if y.disc and y.disc != '0.00' %} · discount ${{ y.disc }}{% endif %}{{ '&#10;' if not loop.last }}{% endfor %}"{% endif %}>
+            {%- if x.detail %}{% set fd = x.detail | selectattr('where') | list %}{{ fd[0].where if fd else '' }}{% if fd | length > 1 %}{% set nst = fd | map(attribute='where') | map('upper') | map('replace', '  ', ' ') | unique | list | length %} · {{ fd | length }} {{ 'purchases' if nst == 1 else 'stops' }}{% elif fd and fd[0].gal and fd[0].gal != '0.000' %} · {{ fd[0].gal }} gal{% endif %}{% elif x.source == 'nastc' %}fuel report{% else %}by hand{% endif %}{% if x.note and x.edited %}<div class="small">{{ x.note }}</div>{% endif %}</td>
+          <td class="r">{{ x.amount | money if x.amount else '' }}</td><td class="r">{{ x.def_amt | money if x.def_amt else '' }}</td>
+          <td class="r">{{ x.cash_adv | money if x.cash_adv else '' }}</td><td class="r fee-t">{{ x.fee | money if x.fee else '' }}</td><td class="r">{{ x.dead_head | money if x.dead_head else '' }}</td>
+          <td class="no-print r">{% if not locked %}<details class="row-menu"><summary class="dots" aria-label="Edit, move or remove">⋮</summary>
+            <div class="row-menu-pop">
+              <button type="button" data-panel="fp-{{ x.id }}" data-show="edit">✏️ Edit fuel, DEF, cash adv., dead head, note</button>
+              {% if x.edited %}<form method="post" action="/settlement-lines/{{ x.id }}/edit"><input type="hidden" name="reset" value="1"><input type="hidden" name="next" value="{{ nxt }}"><button>↩ Back to the report numbers</button></form>{% endif %}
+              {% if others %}<button type="button" data-panel="fp-{{ x.id }}" data-show="move">↔ Move to another driver…</button>{% endif %}
+              <form method="post" action="/settlement-lines/{{ x.id }}/delete"><input type="hidden" name="driver_id" value="{{ sh.driver.id }}"><input type="hidden" name="week" value="{{ week.start.isoformat() }}"><input type="hidden" name="next" value="{{ nxt }}"><button class="bad-text">✕ Remove the line</button></form>
+            </div></details>{% endif %}</td></tr>
+        {% if not locked %}
+        <tr class="row-panel no-print" id="fp-{{ x.id }}" hidden><td colspan="8"><div data-part="edit">
+          <form method="post" action="/settlement-lines/{{ x.id }}/edit" class="rp-fields">
+            <input type="hidden" name="next" value="{{ nxt }}">
+            {% if x.orig %}<span class="small muted" style="width:100%">The report said: fuel {{ x.orig.amount | money }}{% if x.orig.def_amt != '0.00' %} · DEF {{ x.orig.def_amt | money }}{% endif %}{% if x.orig.cash_adv != '0.00' %} · cash adv. {{ x.orig.cash_adv | money }}{% endif %}{% if x.orig.fee and x.orig.fee != '0.00' %} · fee {{ x.orig.fee | money }}{% endif %}{% if x.orig.dead_head %} · dead head (discount back) {{ x.orig.dead_head | money }}{% endif %}</span>{% endif %}
+            <label>Fuel<input name="amount" inputmode="decimal" value="{{ x.amount }}"></label>
+            <label>DEF<input name="def_amt" inputmode="decimal" value="{{ x.def_amt }}" class="w-pct"></label>
+            <label>Cash adv.<input name="cash_adv" inputmode="decimal" value="{{ x.cash_adv }}" class="w-pct"></label>
+            <label>Fee<input name="fee" inputmode="decimal" value="{{ x.fee or 0 }}" class="w-pct"></label>
+            <label>Dead head<input name="dead_head" inputmode="decimal" value="{{ x.dead_head }}" class="w-pct"></label>
+            <label class="grow">Note<input name="note" maxlength="200" value="{{ x.note or '' }}" placeholder="e.g. $100 personal fuel"></label>
+            <button class="btn small primary">Save</button>
+            <button type="button" class="btn small" data-panel="fp-{{ x.id }}" data-show="edit">Cancel</button>
+          </form></div>
+          {% if others %}<div data-part="move" hidden>
+          <form method="post" action="/settlement-lines/{{ x.id }}/move-driver" class="rp-fields">
+            <input type="hidden" name="next" value="{{ nxt }}">
+            <strong class="rp-mv-t">Move the {{ x.day | d('%a %m/%d') if x.day }} fuel line to</strong>
+            <label>Driver<select name="driver_id" required><option value="">Pick…</option>{% for o in others if o.id != sh.driver.id %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></label>
+            <span class="small muted">his check of the same week</span>
+            <button class="btn small primary">Move</button>
+            <button type="button" class="btn small" data-panel="fp-{{ x.id }}" data-show="move">Cancel</button>
+          </form></div>{% endif %}
+        </td></tr>
+        {% endif %}
+      {% else %}<tr><td colspan="8" class="muted">None.</td></tr>{% endfor %}
+      </tbody>
+      {% if sh.fuel %}<tfoot><tr><td colspan="2">Total</td><td class="r">{{ t.fuel | money }}</td><td class="r">{{ t.def | money }}</td><td class="r">{{ t.cash_adv | money }}</td><td class="r fee-t">{{ t.fees | money }}</td><td class="r">{{ t.dead_head | money }}</td><td class="no-print"></td></tr></tfoot>{% endif %}
+    </table></div>
+    {% if not locked %}
+    <details class="plus-menu fuel-add-btn no-print"><summary class="btn small">＋ Add a fuel line by hand</summary>
+      <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/line" class="plus-pop">
+        <input type="hidden" name="kind" value="fuel"><input type="hidden" name="next" value="{{ nxt }}">
+        <div class="pp-row"><label>Day<input type="date" name="day" value="{{ week.start.isoformat() }}" min="{{ week.start.isoformat() }}" max="{{ week.end.isoformat() }}"></label>
+          <label>Fuel<input name="amount" inputmode="decimal" placeholder="0.00"></label></div>
+        <div class="pp-row"><label>DEF<input name="def_amt" inputmode="decimal" placeholder="0.00"></label>
+          <label>Cash adv.<input name="cash_adv" inputmode="decimal" placeholder="0.00"></label>
+          <label>Fee<input name="fee" inputmode="decimal" placeholder="0.00"></label>
+          <label>Dead head<input name="dead_head" inputmode="decimal" placeholder="0.00"></label></div>
+        <div class="pp-acts"><button class="btn small primary">Add to the check</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+      </form></details>
+    {% endif %}
+  </div>
+</details>
+{%- endmacro %}
+
+
+{% macro adjust(sh, week, nxt, deductions, title='Deductions & bonuses', today=none) -%}
+{% set locked = not sh.live %}
+{% set bonuses = sh.rev | selectattr('line_id') | rejectattr('manual') | list %}
+<div class="sec-head" id="adjust">
+  <h3 class="sheet-h" style="margin:0">{{ title }}</h3>
+  {% if not locked %}
+  <details class="plus-menu no-print"><summary class="plus-btn" aria-label="Add a deduction or a bonus" title="Add a deduction or a bonus">＋</summary>
+    <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/line" class="plus-pop" data-kind-form>
+      <input type="hidden" name="next" value="{{ nxt }}">
+      <div class="pp-kind">
+        <label><input type="radio" name="kind" value="deduction" checked> Deduction</label>
+        <label><input type="radio" name="kind" value="revenue"> Bonus / pay</label>
+      </div>
+      <label data-for-kind="deduction">What<select name="label">{% for dd in deductions %}<option{% if ded_last and dd in ded_last %} data-sub="last: {{ ded_last[dd] | money }}"{% endif %}>{{ dd }}</option>{% endfor %}</select></label>
+      <label data-for-kind="revenue" hidden>What<input name="label" list="bonus-kinds" placeholder="BONUS" maxlength="60" disabled></label>
+      <datalist id="bonus-kinds"><option>BONUS</option><option>Clean inspection bonus</option><option>Detention / layover (other)</option><option>Reimbursement</option></datalist>
+      <div class="pp-row"><label>Date<input type="date" name="day" value="{{ (today or week.start).isoformat() }}"></label>
+        <label>Amount<input name="amount" inputmode="decimal" required placeholder="0.00"></label></div>
+      <label>Note <span class="muted">(printed on the check)</span><input name="reason" maxlength="80" placeholder="e.g. Q3, PikePass 10/19–10/25"></label>
+      <label data-for-kind="revenue" hidden class="rp-check" style="flex-direction:row;gap:6px"><input type="checkbox" name="take_pct" value="1" disabled> take dispatch % from it</label>
+      <div class="pp-acts"><button class="btn small primary">Add to the check</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+    </form></details>
+  {% endif %}
+</div>
+<div class="dlist48">
+  {% for x in bonuses %}
+  <div class="dl-row">
+    <div class="dl-t"><span class="cap">Bonus{% if x.bill and x.bill | upper != 'BONUS' %} · {{ x.bill }}{% endif %}</span>
+      <span>{{ x.broker or '' }}{% if x.pickup %}{{ ' · ' if x.broker }}{{ x.pickup | d('%m/%d') }}{% endif %}{% if x.pct %} · dispatch {{ '%g' | format(x.pct) }}% taken{% else %} · no dispatch %{% endif %}</span></div>
+    <span class="dl-a plus">+{{ x.driver | money }}</span>
+    {% if not locked %}<details class="row-menu"><summary class="dots" aria-label="Edit or remove">⋮</summary><div class="row-menu-pop">
+      <button type="button" data-reveal="lp-{{ x.line_id }}">✏️ Edit</button>
+      <form method="post" action="/settlement-lines/{{ x.line_id }}/delete"><input type="hidden" name="driver_id" value="{{ sh.driver.id }}"><input type="hidden" name="week" value="{{ week.start.isoformat() }}"><input type="hidden" name="next" value="{{ nxt }}"><button class="bad-text">✕ Remove</button></form>
+    </div></details>{% endif %}
+  </div>
+  {% if not locked %}<div class="row-panel48 no-print" id="lp-{{ x.line_id }}" hidden>
+    <form method="post" action="/settlement-lines/{{ x.line_id }}/edit" class="rp-fields">
+      <input type="hidden" name="next" value="{{ nxt }}">
+      <label>Amount<input name="amount" inputmode="decimal" value="{{ x.amount }}"></label>
+      <label>Date<input type="date" name="day" value="{{ x.pickup.isoformat() if x.pickup else '' }}"></label>
+      <label class="grow">Note<input name="reason" maxlength="80" value="{{ x.broker or '' }}"></label>
+      <button class="btn small primary">Save</button><button type="button" class="btn small" data-reveal="lp-{{ x.line_id }}">Cancel</button>
+    </form></div>{% endif %}
+  {% endfor %}
+  {% for x in sh.ded %}
+  <div class="dl-row">
+    <div class="dl-t"><span class="cap">Deduction · {{ x.label }}</span>
+      <span>{{ x.reason or '' }}{% if x.day %}{{ ' · ' if x.reason }}{{ x.day | d('%m/%d') }}{% endif %}</span></div>
+    <span class="dl-a minus">−{{ x.amount | money }}</span>
+    {% if not locked %}<details class="row-menu"><summary class="dots" aria-label="Edit or remove">⋮</summary><div class="row-menu-pop">
+      <button type="button" data-reveal="dp-{{ x.id }}">✏️ Edit</button>
+      <form method="post" action="/settlement-lines/{{ x.id }}/delete"><input type="hidden" name="driver_id" value="{{ sh.driver.id }}"><input type="hidden" name="week" value="{{ week.start.isoformat() }}"><input type="hidden" name="next" value="{{ nxt }}"><button class="bad-text">✕ Remove</button></form>
+    </div></details>{% endif %}
+  </div>
+  {% if not locked %}<div class="row-panel48 no-print" id="dp-{{ x.id }}" hidden>
+    <form method="post" action="/settlement-lines/{{ x.id }}/edit" class="rp-fields">
+      <input type="hidden" name="next" value="{{ nxt }}">
+      <label>Amount<input name="amount" inputmode="decimal" value="{{ x.amount }}"></label>
+      <label>Date<input type="date" name="day" value="{{ x.day.isoformat() if x.day else '' }}"></label>
+      <label class="grow">Note<input name="reason" maxlength="80" value="{{ x.reason or '' }}"></label>
+      <button class="btn small primary">Save</button><button type="button" class="btn small" data-reveal="dp-{{ x.id }}">Cancel</button>
+    </form></div>{% endif %}
+  {% endfor %}
+  {% if not bonuses and not sh.ded %}<p class="small muted" style="margin:4px 0">None this week{% if not locked %} — ＋ adds a deduction (insurance, IFTA, tolls…) or a bonus{% endif %}.</p>{% endif %}
+</div>
+{%- endmacro %}

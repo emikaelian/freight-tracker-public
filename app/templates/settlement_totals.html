@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kpis %}
+{% block title %}Settlement totals · Freight Tracker{% endblock %}
+{% block here %}Totals · {{ drv_name or 'All drivers' }} · weeks {{ wk_from.no }}–{{ wk_to.no }}{% endblock %}
+{% block main_attrs %} data-soft="/settlements /settlements/totals"{% endblock %}
+{% block content %}
+{# v4.9.0 board BQ: totals of the paid checks for a period of weeks #}
+<div class="page-head ph48">
+  <div><h1>Settlements</h1>
+    <p class="ph-sub">Totals for a period — the same Mon–Sun weeks as the checks · paid checks only</p></div>
+  <div class="head-right">
+    <nav class="seg"><a href="/settlements">One week</a><a class="on" href="{{ url() }}">Totals</a></nav>
+  </div>
+</div>
+
+<form method="get" action="/settlements/totals" class="tot-form card no-print">
+  <label>Driver<select name="driver" data-autosubmit>
+    <option value="">All drivers</option>
+    {% for d in drivers %}<option value="{{ d.id }}" {{ 'selected' if drv == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
+  <label>From week<select name="from" data-autosubmit>{% for w in weeks %}<option value="{{ w.value }}" data-sub="{{ w.sub }}"{% if w.tag %} data-tag="{{ w.tag }}" data-tone="{{ w.tone }}"{% endif %} {{ 'selected' if w.value == tt.from.isoformat() }}>{{ w.label }}</option>{% endfor %}</select></label>
+  <label>To week<select name="to" data-autosubmit>{% for w in weeks %}<option value="{{ w.value }}" data-sub="{{ w.sub }}"{% if w.tag %} data-tag="{{ w.tag }}" data-tone="{{ w.tone }}"{% endif %} {{ 'selected' if w.value == tt.to.isoformat() }}>{{ w.label }}</option>{% endfor %}</select></label>
+  <noscript><button class="btn small primary">Show</button></noscript>
+  <span class="tot-acts">
+    <a class="btn small" href="/settlements/totals.xlsx?{{ url().split('?', 1)[1] if '?' in url() else '' }}">⤓ Excel</a>
+    <button type="button" class="btn small" onclick="window.print()">Print / PDF</button>
+  </span>
+</form>
+
+<div class="print-only tot-print-head"><strong>{{ company_name or '' }}</strong> · Settlements — {{ drv_name or 'All drivers' }} ·
+  week {{ wk_from.no }} ({{ tt.from | d('%m/%d/%Y') }}) – week {{ wk_to.no }} ({{ wk_to.end | d('%m/%d/%Y') }}) · paid checks only</div>
+
+{{ kpis(cards) }}
+
+{% if drv %}
+<section class="card tot-card">
+  <div class="table-scroll"><table class="loads48 tot-table">
+    <thead><tr><th>Week</th><th class="r">Loads</th><th class="r">Gross</th><th class="r">Dispatch</th><th class="r">Fuel + DEF + fees</th>
+      <th class="r">Deductions</th><th class="r">Dead head</th><th class="r">Cash adv.</th><th class="r">Escrow</th><th class="r">Check</th><th></th></tr></thead>
+    <tbody>
+    {% for r in tt.rows %}
+      <tr><td class="nowrap"><a href="/settlements?week={{ r.week.isoformat() }}&driver={{ drv }}">Week {{ r.week.isocalendar()[1] }}</a>
+          <div class="small muted">{{ r.week | d('%m/%d') }} · paid {{ r.paid_on | d('%m/%d') }}</div></td>
+        <td class="r">{{ r.loads }}</td><td class="r nowrap">{{ r.gross | money }}</td><td class="r nowrap muted">{{ r.dispatch | money }}</td>
+        <td class="r nowrap">{{ r.fuel_def | money }}</td><td class="r nowrap">{{ r.deductions | money }}</td>
+        <td class="r nowrap">{{ r.dead_head | money }}</td><td class="r nowrap">{{ r.cash_adv | money if r.cash_adv else '' }}</td>
+        <td class="r nowrap">{{ r.escrow | money }}</td><td class="r nowrap"><strong>{{ r.check | money }}</strong></td>
+        <td>{% if r.sent %}<span class="tag blue">Sent</span>{% else %}<span class="tag s-done">Paid</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="11" class="muted">No paid checks in these weeks.</td></tr>{% endfor %}
+    </tbody>
+    {% if tt.rows %}<tfoot><tr><td>Total <span class="small muted">· {{ tt.tot.checks }} check{{ 's' if tt.tot.checks != 1 }}</span></td><td class="r">{{ tt.tot.loads }}</td>
+      <td class="r nowrap">{{ tt.tot.gross | money }}</td><td class="r nowrap">{{ tt.tot.dispatch | money }}</td><td class="r nowrap">{{ tt.tot.fuel_def | money }}</td>
+      <td class="r nowrap">{{ tt.tot.deductions | money }}</td><td class="r nowrap">{{ tt.tot.dead_head | money }}</td><td class="r nowrap">{{ tt.tot.cash_adv | money }}</td>
+      <td class="r nowrap">{{ tt.tot.escrow | money }}</td><td class="r nowrap"><strong>{{ tt.tot.check | money }}</strong></td><td></td></tr></tfoot>{% endif %}
+  </table></div>
+  {% for u in tt.unpaid %}<p class="small muted tot-unpaid">+ week {{ u.week.isocalendar()[1] }} isn't marked paid yet ({{ u.check | money }}) — <a href="/settlements?week={{ u.week.isoformat() }}&driver={{ u.driver_id }}">open it</a> · not in the totals</p>{% endfor %}
+  <div class="tot-two">
+    <div><span class="cap">Deductions by type · this period</span>
+      {% for k, v in tt.ded %}<div class="tot-kv"><span>{{ k }}</span><span>{{ v | money }}</span></div>
+      {% else %}<p class="small muted">None.</p>{% endfor %}
+      {% if tt.ded %}<div class="tot-kv strong"><span>Total</span><span>{{ tt.ded_total | money }}</span></div>{% endif %}</div>
+    <div><span class="cap">Also in this period</span>
+      <div class="tot-kv"><span>Bonuses / loads added by hand</span><span>{{ tt.added | money }}</span></div>
+      <div class="tot-kv"><span>Layovers / detention / extras</span><span>{{ tt.extras | money }}</span></div>
+      <div class="tot-kv"><span>Escrow sent to him (Zelle…)</span><span>{{ tt.escrow_sent | money }}</span></div>
+      <div class="tot-kv"><span>Miles (from the loads)</span><span>{{ tt.miles | miles }} mi{% if tt.miles %} · {{ (tt.tot.gross / tt.miles) | rpm }}/mi{% endif %}</span></div></div>
+  </div>
+</section>
+{% else %}
+<section class="card tot-card">
+  <div class="table-scroll"><table class="loads48 tot-table">
+    <thead><tr><th>Driver</th><th class="r">Checks</th><th class="r">Loads</th><th class="r">Gross</th><th class="r">Fuel + DEF + fees</th><th class="r">Deductions</th>
+      <th class="r">Escrow</th><th class="r">Checks paid</th><th></th></tr></thead>
+    <tbody>
+    {% for x in tt.by_driver %}
+      <tr><td><a href="{{ url(driver=x.driver_id) }}">{{ x.name }}</a></td><td class="r">{{ x.checks }}</td><td class="r">{{ x.loads }}</td>
+        <td class="r nowrap">{{ x.gross | money }}</td><td class="r nowrap">{{ x.fuel_def | money }}</td><td class="r nowrap">{{ x.deductions | money }}</td>
+        <td class="r nowrap">{{ x.escrow | money }}</td><td class="r nowrap"><strong>{{ x.check | money }}</strong></td>
+        <td class="r no-print"><a href="{{ url(driver=x.driver_id) }}">weeks →</a></td></tr>
+    {% else %}<tr><td colspan="9" class="muted">No paid checks in these weeks.</td></tr>{% endfor %}
+    </tbody>
+    {% if tt.by_driver %}<tfoot><tr><td>Total</td><td class="r">{{ tt.tot.checks }}</td><td class="r">{{ tt.tot.loads }}</td><td class="r nowrap">{{ tt.tot.gross | money }}</td>
+      <td class="r nowrap">{{ tt.tot.fuel_def | money }}</td><td class="r nowrap">{{ tt.tot.deductions | money }}</td><td class="r nowrap">{{ tt.tot.escrow | money }}</td>
+      <td class="r nowrap"><strong>{{ tt.tot.check | money }}</strong></td><td></td></tr></tfoot>{% endif %}
+  </table></div>
+  {% if tt.unpaid %}<p class="small muted tot-unpaid">+ {{ tt.unpaid | length }} check{{ 's' if tt.unpaid | length != 1 }} in these weeks not marked paid yet
+    ({{ tt.unpaid | sum(attribute='check') | money }}) — not in the totals</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

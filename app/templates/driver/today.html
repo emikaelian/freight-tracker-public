@@ -1,0 +1,70 @@
+{% extends "driver/_base.html" %}
+{% from "driver/_macros.html" import pill, bolmark, route %}
+{% block title %}Today · Freight{% endblock %}
+{% block heading %}Today{% endblock %}
+{% block main %}
+{# v5.3.0: offer notifications once (push.js decides) - in Safari on iPhone: how to add the app to the Home Screen #}
+<section class="dapp-card dapp-pushoffer" data-push-offer hidden>
+  <div data-push-state="off">
+    <strong>🔔 Get notified about your loads</strong>
+    <span class="dapp-sub">New loads, changed times, a BOL to send — even when the app is closed.</span>
+    <div class="dapp-row2"><button type="button" class="dapp-btn dapp-primary" data-push-turn-on>Turn on</button>
+      <button type="button" class="dapp-btn dapp-quiet" data-push-dismiss>Not now</button></div>
+  </div>
+  <div data-push-state="homescreen" hidden>
+    <div class="dapp-pushban"><strong>📲 Add the app to your Home Screen</strong> to get notifications about your loads.
+      <ol><li>Tap <strong>Share</strong> ⬆ at the bottom</li><li>Tap <strong>Add to Home Screen</strong></li>
+      <li>Open the app from the new icon</li></ol></div>
+  </div>
+  <p class="dapp-sub" data-push-msg hidden></p>
+</section>
+{% for r in reminders %}
+<div class="dapp-remind">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+  <span><a href="/d/loads/{{ r.id }}{{ q }}"><strong>BOL missing for {{ r.bill }}</strong></a>
+  <small>Send it by {{ r.by }} to be on {{ 'the next' if r.late else "that week's" }} check.</small>
+  {% if not view_as %}<a class="dapp-scan" href="/d/loads/{{ r.id }}/scan?what=bol">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></svg>Scan BOL</a>{% endif %}</span>
+</div>
+{% endfor %}
+
+{% if cur %}
+{% set l = cur.load %}
+<section class="dapp-card dapp-now">
+  <div class="dapp-row"><a class="dapp-bill" href="/d/loads/{{ l.id }}{{ q }}">{{ l.bill_number or ('#' ~ l.id) }}</a>{{ pill(l.status, words) }}</div>
+  {% if cur.leg %}<p class="dapp-leg">{{ cur.leg }}</p>{% endif %}
+  {% if cur.next is not none %}
+  {% set s = cur.stops[cur.next] %}
+  <div class="dapp-next">
+    <span class="dapp-cap">Next · {{ s.label }}</span>
+    <strong class="dapp-place">{{ s.name or s.addr or '—' }}</strong>
+    {% if s.addr and s.name %}<span class="dapp-addr">{{ s.addr }}</span>{% endif %}
+    {% if s.when %}<span class="dapp-when">{{ s.when }}</span>{% endif %}
+  </div>
+  <div class="dapp-btns">
+    {% if s.apple %}<a class="dapp-btn" href="{{ s.apple }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l19-9-9 19-2-8z"/></svg>Navigate</a>{% endif %}
+    {% if cur.rc %}<a class="dapp-btn" href="/d/loads/{{ l.id }}/rc{{ q }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>Rate con</a>{% endif %}
+  </div>
+  {% if s.google %}<a class="dapp-small" href="{{ s.google }}">Open in Google Maps</a>{% endif %}
+  {% set after = cur.stops[cur.next + 1] if cur.next + 1 < cur.stops | length else none %}
+  {% if after %}<p class="dapp-then">Then: {{ after.label }} · {{ after.name or after.addr }}{% if after.when %} · {{ after.when }}{% endif %}</p>{% endif %}
+  {% endif %}
+</section>
+{% else %}
+<section class="dapp-card dapp-empty">
+  <strong>No load right now.</strong>
+  <span>When dispatch sends you a load, it shows up here.</span>
+</section>
+{% endif %}
+
+{% if nxt %}
+<h2 class="dapp-h">Next load</h2>
+<a class="dapp-card dapp-item" href="/d/loads/{{ nxt.id }}{{ q }}">
+  <span class="dapp-item-main"><strong>{{ nxt.bill_number or ('#' ~ nxt.id) }}{% if nxt.pu_day %} · {{ nxt.pu_day.strftime('%a %m/%d') }}{% endif %}</strong>
+  <small>{{ route(nxt) }}</small></span>
+  <svg class="dapp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+</a>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,37 @@
+{% from "_macros.html" import live_open, status_tag %}
+
+<div class="card note">
+  Share each driver's Drive folder (Viewer is enough) with the service account:
+  {% if sa_email %}<code class="copy">{{ sa_email }}</code>
+  {% else %}<strong class="bad">credentials file not found — see README step 2.</strong>{% endif %}
+</div>
+
+<form class="card filters" method="post" action="/drivers">
+  <label>Driver name<input name="name" required placeholder="Full name"></label>
+  <label class="grow">Drive folder (link or ID)<input name="folder" required placeholder="https://drive.google.com/drive/folders/…"></label>
+  <button class="btn primary">Add driver</button>
+</form>
+
+<div class="card table-wrap">
+  {% if drivers %}
+  <table>
+    <thead><tr><th>Name</th><th>Phone</th><th>Truck</th><th>Trailer</th><th>Next empty</th><th class="r">Loads</th><th class="r">PDFs</th><th>Last check</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for d in drivers %}
+      <tr class="{{ 'inactive' if not d.active }}">
+        <td><a class="strong-link" href="/drivers/{{ d.id }}">{{ d.name }}</a>
+            {% if d.last_error %}<div class="tag bad">{{ d.last_error }}</div>{% endif %}</td>
+        <td class="nowrap">{% if d.phone %}<a href="tel:{{ d.phone }}">{{ d.phone }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td>{{ d.truck or '—' }}</td>
+        <td>{{ d.trailer or '—' }}</td>
+        <td>{% set n = need.get(d.id) %}{% if n and d.active %}<span class="lvl {{ n.level }}">{{ n.tag }}</span><div class="sub">{{ n.text }}</div>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="r"><a href="/loads?driver={{ d.id }}&period=all">{{ d.loads }}</a></td>
+        <td class="r"><a href="/files?driver={{ d.id }}">{{ d.files }}</a>{% if d.queued %}<div class="muted small">{{ d.queued }} queued</div>{% endif %}</td>
+        <td class="small nowrap">{{ d.last_sync | d('%m/%d %I:%M %p') }}</td>
+        <td>{% if d.active %}<span class="tag s-done">active</span>{% else %}<span class="tag">inactive</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">No drivers yet — add the first one above.</p>{% endif %}
+</div>

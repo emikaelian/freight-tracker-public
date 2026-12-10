@@ -1,0 +1,7 @@
+.env
+secrets/
+tests/
+__pycache__/
+*.pyc
+.git
+backup-*.sql.gz

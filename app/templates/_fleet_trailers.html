@@ -1,0 +1,126 @@
+<section class="card trl-day">
+  <form method="get" action="/fleet/trailers" class="inline-form" style="align-items:center">
+    <label class="inline-label">Who had each trailer on
+      <input type="date" name="day" value="{{ tday.isoformat() }}" data-autosubmit aria-label="Day"></label>
+    <noscript><button class="btn small">Show</button></noscript>
+    {% if not tday_is_today %}<a class="small" href="/fleet/trailers">back to today</a>{% endif %}
+    <span class="hint">Open a trailer's <strong>History</strong> to see every driver who had it and when. <strong>Give to driver</strong> takes a past date too — for a trailer a driver picked up without telling you.</span>
+  </form>
+</section>
+
+{% include "_fleet_bar.html" %}
+<section class="card table-wrap trl-table fl-table" style="padding:0">
+  <table id="fl-trailers">
+    <thead><tr><th>Trailer</th><th>{{ 'Today' if tday_is_today else tday.strftime('On %a %m/%d') }}</th>{% if not tday_is_today %}<th>Now</th>{% endif %}<th class="r fl-ph-off">Loads</th><th></th></tr></thead>
+    <tbody>
+    {% set ncol = 4 if tday_is_today else 5 %}
+    {% for t in units %}{% set od = ton_day.get(t.id) %}{% set h = thist.get(t.id, []) %}{% set lc = tloads.get(t.id) %}{% set u = t.use %}
+      <tr class="fl-row{{ ' inactive' if not t.active }}" id="tl-{{ t.id }}" data-key="tl-{{ t.id }}"
+          data-q="{{ [t.trailer_number, t.vin, t.plate, t.kind, t.driver, od.driver if od, t.parked_at] | select | join(' ') | lower }}">
+        <td><strong class="mono">{{ t.trailer_number }}</strong>{% if not t.active %} <span class="tag">retired</span>{% endif %}<div class="small muted">{{ t.kind or '' }}{% if t.plate %}{{ ' · ' if t.kind }}{{ t.plate }}{% endif %}</div></td>
+        <td>{% if od %}<a href="/drivers/{{ od.driver_id }}"><strong>{{ od.driver }}</strong></a>
+              <div class="small muted">since {{ od.start_date | d('%m/%d/%Y') }}{% if od.end_date %} · until {{ od.end_date | d('%m/%d/%Y') }}{% endif %}</div>
+            {% elif tday_is_today %}
+              {% if t.parked_load_id %}<a class="tag warn" href="/loads/{{ t.parked_load_id }}">Loaded · waiting for leg 2</a> at <strong>{{ t.parked_at }}</strong>
+              {% elif t.parked_at %}<span class="tag s-done">Free</span> at <strong>{{ t.parked_at }}</strong>{% if t.parked_since %} <span class="muted small">since {{ t.parked_since | d('%a %m/%d') }}</span>{% endif %}
+              {% else %}<span class="muted">nobody</span>{% endif %}
+            {% else %}<span class="muted">nobody</span>{% endif %}
+            {% if t.preloaded and tday_is_today %}<div><a class="tag warn" href="/loads/{{ t.preloaded.id }}">Preloaded · load {{ t.preloaded.bill or ('#' ~ t.preloaded.id) }}</a></div>{% endif %}</td>
+        {% if not tday_is_today %}<td class="small">{% if t.driver %}<a href="/drivers/{{ t.driver_id }}">{{ t.driver }}</a>{% elif t.parked_at %}at {{ t.parked_at }}{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
+        <td class="r small fl-ph-off">{% if lc %}{{ lc.n }}<div class="muted">last {{ lc.last | d('%m/%d') }}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td class="r nowrap">
+          {% if t.active %}<button type="button" class="btn small primary" data-panel="tlp-{{ t.id }}" data-show="give">Give to driver…</button>{% endif %}
+          <details class="row-menu"><summary class="dots" aria-label="Actions for trailer {{ t.trailer_number }}">⋮</summary><div class="row-menu-pop">
+            <button type="button" data-panel="tlp-{{ t.id }}" data-show="edit">✎ Edit</button>
+            <button type="button" data-panel="tlp-{{ t.id }}" data-show="hist">History{% if h %} · {{ h|length }}{% endif %}</button>
+            <hr>
+            {% if t.active %}
+            {% if u.used %}<button type="button" data-panel="tlp-{{ t.id }}" data-show="retire">Retire…</button>{% endif %}
+            {% else %}
+            <form method="post" action="/trailers/{{ t.id }}/retire"><input type="hidden" name="action" value="back"><input type="hidden" name="show" value="{{ show }}"><button>↩ Bring back</button></form>
+            {% endif %}
+            {% if not u.used or is_super %}<button type="button" class="bad-text" data-panel="tlp-{{ t.id }}" data-show="del">🗑 Delete…</button>{% endif %}
+          </div></details>
+        </td>
+      </tr>
+      <tr class="row-panel fl-panel trl-sub" id="tlp-{{ t.id }}" hidden><td colspan="{{ ncol }}">
+        <div data-part="hist" id="th-{{ t.id }}">
+        {% if h %}
+        <table class="tight trl-hist">
+          <thead><tr><th>Driver</th><th>From</th><th>To</th><th class="r">Days</th><th>Left at</th></tr></thead>
+          <tbody>{% for a in h %}
+            <tr class="{{ 'on-day' if od and od.id == a.id }}"><td><a href="/drivers/{{ a.driver_id }}">{{ a.driver }}</a>{% if a.now %} <span class="tag s-done">now</span>{% endif %}</td>
+              <td class="nowrap">{{ a.start_date | d('%a %m/%d/%Y') }}</td><td class="nowrap">{{ a.end_date | d('%a %m/%d/%Y') if a.end_date else '—' }}</td>
+              <td class="r">{{ a.days }}</td><td class="small">{{ a.left_at or '' }}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+        {% else %}<p class="small muted" style="margin:0">No driver has had it in the app yet.</p>{% endif %}
+        </div>
+        {% if t.active %}
+        <form method="post" action="/trailers/{{ t.id }}/assign" class="inline-form" style="align-items:flex-end" data-part="give" id="ta-{{ t.id }}">
+          <input type="hidden" name="next" value="/fleet/trailers{{ '?day=' ~ tday.isoformat() if not tday_is_today }}">
+          <label>Driver
+            <select name="driver_id" required>
+              <option value="">Pick the driver…</option>
+              {% for d in tdrivers %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+              <option value="none">— Nobody (he dropped it)</option>
+            </select></label>
+          <label>From (the day he picked it up)<input type="date" name="start_date" value="{{ today_iso }}" required></label>
+          <button class="btn small primary">Save</button>
+          <button type="button" class="btn small" data-panel="tlp-{{ t.id }}" data-show="give">Cancel</button>
+          <span class="hint">His previous trailer and this trailer's previous driver end the day before. Loads he picked up from that day count with this trailer.</span>
+        </form>
+        {% endif %}
+        <form method="post" action="/trailers/{{ t.id }}" class="inline-form" data-part="edit" id="trailer-form-{{ t.id }}">
+          <input type="hidden" name="show" value="{{ show }}">
+          <label>Trailer #<input name="trailer_number" value="{{ t.trailer_number }}" required style="width:110px"></label>
+          <label>Type<input name="kind" value="{{ t.kind or '' }}" placeholder="53' dry van" list="fl-kinds"></label>
+          <label>VIN<input name="vin" value="{{ t.vin or '' }}" class="mono" maxlength="17" style="min-width:200px"></label>
+          <label>Plate<input name="plate" value="{{ t.plate or '' }}" style="width:110px"></label>
+          <label class="fl-wide">Notes<input name="notes" value="{{ t.notes or '' }}"></label>
+          <button class="btn small primary">Save</button>
+          <button type="button" class="btn small" data-panel="tlp-{{ t.id }}" data-show="edit">Cancel</button>
+        </form>
+        {% if t.active and u.used %}
+        <form method="post" action="/trailers/{{ t.id }}/retire" class="fl-confirm" data-part="retire">
+          <input type="hidden" name="action" value="retire"><input type="hidden" name="show" value="{{ show }}">
+          <p><strong>Retire trailer {{ t.trailer_number }}?</strong> It leaves this list and the trailer dropdowns. Its history stays ({{ u.used_text }}) - you can bring it back from <em>Retired</em>.
+            {% if t.driver %}<br><span class="warn-text">{{ t.driver }} still has it - give him another trailer first.</span>{% endif %}</p>
+          <button class="btn small primary">Retire trailer {{ t.trailer_number }}</button>
+          <button type="button" class="btn small" data-panel="tlp-{{ t.id }}" data-show="retire">Cancel</button>
+        </form>
+        {% endif %}
+        {% if not u.used or is_super %}
+        <form method="post" action="/trailers/{{ t.id }}/delete" class="fl-confirm" data-part="del"
+              {% if u.used %}onsubmit="return confirm('Delete trailer {{ t.trailer_number }} and its driver history for good? This can\'t be undone.')"{% endif %}>
+          <input type="hidden" name="show" value="{{ show }}">
+          {% if not u.used %}
+          <p><strong>Delete trailer {{ t.trailer_number }}?</strong> It was never used - no loads, no drivers. Good for a typo or a duplicate.</p>
+          <button class="btn small danger">Delete trailer {{ t.trailer_number }}</button>
+          {% else %}
+          <input type="hidden" name="anyway" value="1">
+          <p><strong>Trailer {{ t.trailer_number }} was used:</strong> {{ u.used_text }}. {% if t.active %}Usually <em>Retire</em> is the right thing - the history stays.{% endif %}
+            <br><span class="warn-text">Delete anyway (super admin) erases it with its driver history: who had it and when goes away, loads lose the
+              link to this trailer{% if t.driver %}, and {{ t.driver }} is left without a trailer{% endif %}. This can't be undone.</span></p>
+          <button class="btn small danger">Delete anyway</button>
+          {% endif %}
+          <button type="button" class="btn small" data-panel="tlp-{{ t.id }}" data-show="del">Cancel</button>
+        </form>
+        {% endif %}
+      </td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">{% if show == 'active' %}No trailers yet. Add one below.{% else %}No {{ show }} trailers.{% endif %}</td></tr>
+    {% endfor %}
+      <tr class="fl-none" hidden><td colspan="5" class="muted">No trailer matches the search.</td></tr>
+    </tbody>
+  </table>
+  <datalist id="fl-kinds"><option value="53' dry van"><option value="53' reefer"><option value="48' flatbed"><option value="Step deck"></datalist>
+  <form method="post" action="/trailers" class="inline-form" style="padding:14px 16px;border-top:1px solid var(--line)">
+    <label>Trailer #<input name="trailer_number" required></label>
+    <label>Type<input name="kind" placeholder="53' dry van" list="fl-kinds"></label>
+    <label>VIN<input name="vin" maxlength="17" class="mono"></label>
+    <label>Plate<input name="plate"></label>
+    <input type="hidden" name="active" value="on"><input type="hidden" name="show" value="{{ show }}">
+    <button class="btn primary">Add trailer</button>
+  </form>
+</section>

@@ -1,0 +1,24 @@
+{% extends "driver/_base.html" %}
+{% from "driver/_macros.html" import pill, route %}
+{% block title %}My loads · Freight{% endblock %}
+{% block heading %}My loads{% endblock %}
+{% block main %}
+<nav class="dapp-tabs" aria-label="Week">
+  {% for k, lab in (('last', 'Last week'), ('this', 'This week'), ('next', 'Next week')) %}
+  <a href="/d/loads?week={{ k }}{{ q | replace('?', '&') }}" class="{{ 'on' if week == k }}" {{ 'aria-current=page' if week == k }}>{{ lab }}</a>
+  {% endfor %}
+</nav>
+<p class="dapp-sub">{{ ws.strftime('%a %b %d') | replace(' 0', ' ') }} – {{ we.strftime('%a %b %d') | replace(' 0', ' ') }} · by pickup day</p>
+{% for r in rows %}
+<a class="dapp-card dapp-item" href="/d/loads/{{ r.id }}{{ q }}">
+  <span class="dapp-item-main">
+    <span class="dapp-row"><strong>{{ r.bill_number or ('#' ~ r.id) }}</strong>{{ pill(r.status, words) }}</span>
+    <small>{{ route(r) }}</small>
+    <span class="dapp-row dapp-meta"><span>{% if r.pu_day %}Pickup {{ r.pu_day.strftime('%a %m/%d') }}{% endif %}</span>
+      {% if r.status == 'delivered' %}{% if r.bol_ok %}<span class="dapp-bol ok">BOL ✓</span>{% else %}<span class="dapp-bol miss">BOL missing</span>{% endif %}{% endif %}</span>
+  </span>
+</a>
+{% else %}
+<section class="dapp-card dapp-empty"><strong>No loads this week.</strong></section>
+{% endfor %}
+{% endblock %}

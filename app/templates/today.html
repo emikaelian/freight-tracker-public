@@ -1,0 +1,364 @@
+{% extends "base.html" %}
+{% from "_macros.html" import live_open, ev_row, ev_panel, status_button, status_tag, combo_options, away_form, combo, pre_panel, kpis %}
+{% block title %}Today · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/today"{% endblock %}
+{% block content %}
+{# v4.6.6: send many loads in one click - the button in a list's head, the bar at its bottom #}
+{% macro send_head(evs) -%}
+{%- set can = evs | selectattr('send') | map(attribute='send') | selectattr('can') | list -%}
+{%- if can -%}
+{%- set todo = can | selectattr('todo') | list | length -%}
+<span class="sa-left {{ 'all' if not todo }}">{{ (todo ~ ' not sent yet') if todo else 'all sent' }}</span>
+<button type="button" class="btn small primary sa-go">📨 Send loads…</button><button type="button" class="btn small sa-stop">✕ Done sending</button>
+{%- endif -%}
+{%- endmacro %}
+{# v4.6.10: the sent mark for the narrow week sheet - just the icon, the details in the tooltip #}
+{% macro sa_mark(e) -%}
+{%- if e.send and e.send.sending %}<span class="sa-sent sa-going" title="Sending…">📨</span>
+{%- elif e.send and e.send.failed and e.status == 'booked' %}<span class="sa-sent sa-bad" title="Failed: {{ e.send.failed }}">📨!</span>
+{%- elif e.send and e.send.sent and e.status == 'booked' %}<span class="sa-sent {{ 'sa-chg' if e.send.changed }}" title="{{ ('Sent ' ~ e.send.at ~ ' - ' ~ e.send.changed ~ ' since, send again') if e.send.changed else ('Sent ' ~ e.send.at) }}">{{ '📨!' if e.send.changed else '📨✓' }}</span>
+{%- endif %}
+{%- endmacro %}
+{% macro sa_badge(e) -%}
+{%- if e.send and e.send.sending %}<span class="sa-sent sa-going">📨 sending…</span>
+{%- elif e.send and e.send.failed and e.status == 'booked' %}<span class="sa-sent sa-chg" title="{{ e.send.failed }}">📨 failed</span>
+{%- elif e.send and e.send.sent and e.status == 'booked' %}<span class="sa-sent {{ 'sa-chg' if e.send.changed }}" title="{{ ('Sent ' ~ e.send.at ~ ' - ' ~ e.send.changed ~ ' since') if e.send.changed else ('Sent ' ~ e.send.at) }}">📨 {{ 'changed' if e.send.changed else '✓ ' ~ e.send.at }}</span>
+{%- endif %}
+{%- endmacro %}
+{# v4.6.9: Send loads… on Week by driver / Preloads - the view's pickups as a list (shown only while sending) #}
+{% macro send_list(evs, fid, here, label) -%}
+{%- set rows = evs | selectattr('send') | list -%}
+{%- if rows -%}
+<section class="card sa-sec sa-listsec" id="{{ fid }}-sec">
+  <div class="section-head"><h2>📨 Send loads <span class="small muted" style="font-weight:500">{{ label }}</span></h2><span class="sa-head">{{ send_head(rows) }}</span></div>
+  <div class="sa-list">
+    {% for e in rows %}
+    <div class="sa-row {{ e.status }}">
+      <span class="sa-pick">{% if e.send.can %}<input type="checkbox" form="{{ fid }}" name="load_id" value="{{ e.id }}" class="sa-box" data-todo="{{ '1' if e.send.todo }}" aria-label="Send load {{ e.bill_number or e.id }} to {{ e.driver }}">{% else %}<span class="sa-why" title="Can't send: {{ e.send.why }}">—</span>{% endif %}</span>
+      <span class="sa-when"><strong>{{ e.day.strftime('%a %m/%d') }}</strong> <span class="muted">{{ e.time_label }}</span></span>
+      <a class="sa-drv" href="/loads/{{ e.id }}">{{ e.driver or 'No driver' }}</a>
+      <span class="sa-route">{{ e.pu_place }} → {{ e.dr_place }}</span>
+      <span class="sa-st">{{ sa_badge(e) }}{% if not e.send.can and e.status == 'booked' %}<span class="sa-cant" style="display:inline">{{ e.send.why }}</span>{% endif %}{{ status_tag(e.status, 1) }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {{ send_bar(fid, here) }}
+</section>
+{%- endif -%}
+{%- endmacro %}
+{% macro send_bar(fid, here) -%}
+<form method="post" action="/loads/send-many" id="{{ fid }}" class="sa-bar">
+  <input type="hidden" name="next" value="{{ here }}">
+  <strong class="sa-n">0 selected</strong>
+  <button type="button" class="btn small sa-all">Select all not sent</button>
+  <span class="small muted">each the way he gets loads (Telegram / email) · all PDFs · PRELOAD # · note</span>
+  <span class="sa-btns"><button type="button" class="btn small sa-stop">Cancel</button><button class="btn small primary sa-send" disabled>Send 0 loads to drivers</button></span>
+</form>
+{%- endmacro %}
+<div class="page-head">
+  <div>
+    <h1>{{ 'Today · ' ~ day.strftime('%a %m/%d') if view == 'today' else (cal.first.strftime('%B %Y') if view == 'calendar' else ('Preloads' if view == 'preloads' else 'Week of ' ~ days[0].strftime('%m/%d') ~ ' – ' ~ days[-1].strftime('%m/%d'))) }}</h1>
+    <p class="hint">{{ now_text }} · appointment times are shown in each stop's local time</p>
+  </div>
+  {% if view == 'calendar' %}
+  <div class="week-nav">
+    <a class="btn small" href="{{ cal_prev }}" aria-label="Previous month">‹ Prev</a>
+    <a class="btn small" href="{{ cal_today }}">This month</a>
+    <a class="btn small" href="{{ cal_next }}" aria-label="Next month">Next ›</a>
+  </div>
+  {% elif view not in ('today', 'preloads') %}
+  <div class="week-nav">
+    <a class="btn small" href="/today?view={{ view }}&date={{ prev_week }}" aria-label="Previous week">‹ Prev</a>
+    <a class="btn small" href="/today?view={{ view }}">This week</a>
+    <a class="btn small" href="/today?view={{ view }}&date={{ next_week }}" aria-label="Next week">Next ›</a>
+  </div>
+  {% endif %}
+</div>
+<nav class="view-switch" aria-label="Today views">{# v4.6.9: one switch on every view; remembers the last one (rv=1) #}
+  <a href="/today?view=today&rv=1" class="{{ 'on' if view == 'today' }}" {% if view == 'today' %}aria-current="page"{% endif %}>Today</a>
+  <a href="/today?view=drivers&rv=1{{ '&date=' ~ anchor if anchor_set }}" class="{{ 'on' if view in ('drivers', 'week') }}" {% if view in ('drivers', 'week') %}aria-current="page"{% endif %}>Week by driver</a>
+  <a href="/today?view=calendar&rv=1" class="{{ 'on' if view == 'calendar' }}" {% if view == 'calendar' %}aria-current="page"{% endif %}>Calendar</a>
+  <a href="/today?view=preloads&rv=1" class="{{ 'on' if view == 'preloads' }}" {% if view == 'preloads' %}aria-current="page"{% endif %}>Preloads{% if pre_count %} <span class="count warn">{{ pre_count }}</span>{% endif %}</a>
+</nav>
+{% if view == 'today' and cards %}{{ kpis(cards) }}{% endif %}
+
+{{ live_open(here, poll=(view == 'today')) }}
+{{ combo_options('drivers', pick_drivers) }}{{ combo_options('trailers', trailer_opts) }}
+{% if view == 'today' %}
+  {% macro attn(cls, href, strong, sub) -%}
+  <a class="attn-chip {{ cls }}" href="{{ href }}" title="{{ sub }}"><strong>{{ strong }}</strong><span class="attn-sub">{{ sub }}</span></a>
+  {%- endmacro %}
+  <section class="attn" aria-label="Needs your attention">
+    <span class="attn-h">Needs attention</span>
+    {% if late_pickups %}{{ attn('red', '#problems', (late_pickups ~ ' pickup' ~ ('s' if late_pickups > 1 else '') ~ ' late'), 'appointment passed, not marked loaded') }}{% endif %}
+    {% if late_drops %}{{ attn('orange', '#problems', (late_drops ~ ' not marked delivered'), 'drop appointment has passed') }}{% endif %}
+    {% if ooh %}{{ attn('red', '#ev-' ~ ooh[0].key, (ooh|length ~ ' out of hours before the stop'), ooh_text) }}{% endif %}
+    {% if low_cycle %}{% set lc %}{% for x in low_cycle[:4] %}{{ x.name }} {{ x.left }} left{{ ' · ' if not loop.last }}{% endfor %} — 34 h restart soon{% endset %}{{ attn('amber', '/drivers/' ~ low_cycle[0].id, (low_cycle|length ~ ' low on cycle (70 h)'), lc) }}{% endif %}
+    {% if late_eta %}{{ attn('red', '#ev-' ~ late_eta[0].key, (late_eta|length ~ ' running late by ETA'), late_eta_text) }}{% endif %}
+    {% if tomorrow_unsent %}{{ attn('amber', '#tomorrow', (tomorrow_unsent ~ ' load' ~ ('s' if tomorrow_unsent > 1 else '') ~ ' not sent for tomorrow'), 'Tomorrow list → 📨 Send loads…') }}{% endif %}
+    {% if twin_groups %}{% set tw %}{% for g in twin_groups[:3] %}{{ g.bill_number }} ({{ (g.driver or 'no driver').split(' ')[0] }}){{ ' · ' if not loop.last }}{% endfor %}{% endset %}{{ attn('amber', '/loads?tab=review#twins', (twin_groups|length ~ ' load #' ~ ('s' if twin_groups|length > 1 else '') ~ ' on 2 loads'), tw ~ ' — merge?') }}{% endif %}
+    {% if counts.unassigned %}{{ attn('blue', '/loads?tab=unassigned', (counts.unassigned ~ ' unassigned load' ~ ('s' if counts.unassigned > 1 else '')), 'waiting for a driver') }}{% endif %}
+    {% if counts.review %}{{ attn('amber', '/loads?tab=review', (counts.review ~ ' load' ~ ('s' if counts.review > 1 else '') ~ ' to review'), 'dates, charges, revised rate cons') }}{% endif %}
+    {% if nav_bols %}<a class="attn-chip blue bol-alert" href="/bols" title="from drivers · accept to mark Delivered"><strong><span data-bol-count>{{ nav_bols }}</span> BOL{{ 's' if nav_bols > 1 }} to review</strong><span class="attn-sub">from drivers · accept to mark Delivered</span></a>{% endif %}
+    {% if chat_late %}<a class="attn-chip red" href="/messages" title="A driver's message has waited more than a few minutes"><strong><span data-chat-late>{{ chat_late }}</span> unanswered message{{ 's' if chat_late > 1 }}</strong><span class="attn-sub">drivers waiting for an answer</span></a>{% endif %}
+    {% if nav_settings %}<a class="attn-chip amber" href="/settings#tg-drivers" title="Settings → Telegram drivers → Approve as… or Ignore"><strong><span data-tg-count>{{ nav_settings }}</span> waiting for Telegram approval</strong><span class="attn-sub">number not on the driver list · approve or ignore</span></a>{% endif %}
+    {% if bol_waiting %}{% set bw %}{% for w in bol_waiting[:4] %}{{ w.bill_number or ('#' ~ w.id) }} ({{ (w.driver or '').split(' ')[0] }}){{ ' · ' if not loop.last }}{% endfor %}{% if bol_waiting|length > 4 %} …{% endif %}{% endset %}{{ attn('amber', '/bols?tab=waiting', (bol_waiting|length ~ ' waiting for BOL'), bw) }}{% endif %}
+    {% if not (twin_groups or late_pickups or late_drops or late_eta or ooh or low_cycle or counts.unassigned or counts.review or nav_bols or bol_waiting or nav_settings or chat_late) %}<span class="attn-chip calm"><strong>All clear</strong><span class="attn-sub">nothing late, nothing waiting</span></span>{% endif %}
+    <span class="days-pick" role="group" aria-label="Days to list">{# v4.6.9 #}
+      <span class="days-l">Days</span>
+      {% for k, lab in [('two', 'Today + Tomorrow'), ('week', 'This week'), ('next', '+ Next week')] %}<a href="/today?view=today&days={{ k }}" class="{{ 'on' if days_pick == k }}" {% if days_pick == k %}aria-current="true"{% endif %}>{{ lab }}</a>{% endfor %}
+    </span>
+    <details class="show-menu">
+      <summary>Show: <b>{{ (chips | selectattr('on') | map(attribute='label') | join(', ')) or 'All' }}</b> ▾</summary>
+      <div class="show-pop" role="group" aria-label="Show loads by status">
+        {% for c in chips %}<a class="{{ 'on' if c.on }}" href="{{ c.url }}" aria-pressed="{{ 'true' if c.on else 'false' }}"><span class="tick">{{ '✓' if c.on }}</span>{{ c.label }} <span class="n">{{ c.count }}</span></a>{% endfor %}
+        <span class="hint">{{ shown_text }} · remembered for next time</span>
+      </div>
+    </details>
+  </section>
+
+  <div class="today-grid one">
+    <div>
+      {% if earlier %}
+      <section class="card table-wrap" id="problems">
+        <div class="section-head"><h2>Still open from earlier days</h2><span class="small muted">{{ earlier|length }}</span></div>
+        {% for e in earlier %}{{ ev_row(e, here, show_day=True, pick_drivers=pick_drivers) }}{% endfor %}
+      </section>
+      {% endif %}
+      {% if on_road %}
+      <section class="card table-wrap" id="on-road">
+        <div class="section-head"><h2>On the road</h2><span class="small muted">loaded on an earlier day · by delivery time · {{ on_road|length }}</span></div>
+        {% for e in on_road %}{{ ev_row(e, here, show_day=True, pick_drivers=pick_drivers) }}{% endfor %}
+      </section>
+      {% endif %}
+      <section class="card table-wrap sa-sec" {% if not earlier %}id="problems"{% endif %}>
+        <div class="section-head"><h2>Today · {{ day.strftime('%a %m/%d') }}</h2>
+          <span class="sa-head"><span class="small muted">{{ today_events | selectattr('kind', 'equalto', 'pickup') | list | length }} pickups · {{ today_events | selectattr('kind', 'equalto', 'drop') | list | length }} drops</span>{{ send_head(today_events) }}</span></div>
+        {% for e in today_events %}{{ ev_row(e, here, pick_drivers=pick_drivers, sa='sa-today') }}{% else %}<p class="empty-small">{{ 'Nothing for today with these buttons.' if picked else 'No pickups or drops today.' }}</p>{% endfor %}
+        {{ send_bar('sa-today', here) }}
+      </section>
+      <section class="card table-wrap sa-sec" id="tomorrow">
+        <div class="section-head"><h2>Tomorrow · {{ tomorrow.strftime('%a %m/%d') }}</h2>
+          <span class="sa-head">{{ send_head(tomorrow_events) }}</span></div>
+        {% for e in tomorrow_events %}{{ ev_row(e, here, pick_drivers=pick_drivers, sa='sa-tomorrow') }}{% else %}<p class="empty-small">{{ 'Nothing for tomorrow with these buttons.' if picked else 'Nothing for tomorrow yet.' }}</p>{% endfor %}
+        {{ send_bar('sa-tomorrow', here) }}
+      </section>
+      {% for x in extra_days %}{# v4.6.9: the rest of the week (to Sunday) / next week, one list per day #}
+      <section class="card table-wrap sa-sec {{ 'next-week' if x.next }}" id="{{ x.id }}">
+        <div class="section-head"><h2>{{ x.title }}</h2>
+          <span class="sa-head">{% if x.events %}<span class="small muted">{{ x.events | selectattr('kind', 'equalto', 'pickup') | list | length }} pickups · {{ x.events | selectattr('kind', 'equalto', 'drop') | list | length }} drops</span>{% endif %}{{ send_head(x.events) }}</span></div>
+        {% for e in x.events %}{{ ev_row(e, here, pick_drivers=pick_drivers, sa='sa-' ~ x.id) }}{% else %}<p class="empty-small">{{ 'Nothing with these buttons.' if picked and x.all else 'Nothing booked yet.' }}</p>{% endfor %}
+        {{ send_bar('sa-' ~ x.id, here) }}
+      </section>
+      {% endfor %}
+      <div class="more-days">
+        {% if days_pick == 'two' %}
+          {% if rest_from <= week_end %}<a class="btn primary" href="/today?view=today&days=week#day-{{ rest_from.isoformat() }}">Show the rest of this week ▾ <span class="sub">({{ rest_from.strftime('%a %m/%d') }} – {{ week_end.strftime('%a %m/%d') }})</span></a>{% endif %}
+          <a class="btn" href="/today?view=today&days=next#day-{{ ([rest_from, next_from] | max).isoformat() }}">Next week ▾ <span class="sub">({{ next_from.strftime('%a %m/%d') }} – {{ next_end.strftime('%a %m/%d') }})</span></a>
+        {% elif days_pick == 'week' %}
+          <a class="btn" href="/today?view=today&days=next#day-{{ ([rest_from, next_from] | max).isoformat() }}">Next week ▾ <span class="sub">({{ next_from.strftime('%a %m/%d') }} – {{ next_end.strftime('%a %m/%d') }})</span></a>
+          <a class="btn" href="/today?view=today&days=two">Back to Today + Tomorrow ▴</a>
+        {% else %}
+          <a class="btn" href="/today?view=today&days=week">Hide next week ▴</a>
+          <a class="btn" href="/today?view=today&days=two">Back to Today + Tomorrow ▴</a>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+{% elif view == 'week' %}
+<div class="chips" role="group" aria-label="Show loads by status">
+  <span class="chips-label">Show</span>
+  {% for c in chips %}
+    <a class="chip {{ 'on' if c.on }}" href="{{ c.url }}" aria-pressed="{{ 'true' if c.on else 'false' }}">
+      {% if c.on %}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>{% endif %}{{ c.label }} <span class="n">{{ c.count }}</span></a>
+  {% endfor %}
+  <span class="chips-note">{{ shown_text }} · remembered for next time</span>
+</div>
+  {% for d in days %}
+    {% set evs = week_events | selectattr('day', 'equalto', d) | list %}
+    <section class="day-block">
+      <div class="day-head {{ 'today' if d == day else ('past' if d < day) }}">
+        <strong>{{ d.strftime('%a %m/%d') }}</strong>{% if d == day %}<span class="st" style="background:#fff;color:#1e3a8a">TODAY</span>{% endif %}
+        <span class="small" style="opacity:.85">{{ evs | selectattr('kind', 'equalto', 'pickup') | list | length }} pickups · {{ evs | selectattr('kind', 'equalto', 'drop') | list | length }} drops</span>
+      </div>
+      <div class="card">
+        {% for e in evs %}{{ ev_row(e, here, pick_drivers=pick_drivers) }}{% else %}<p class="empty-small">No pickups or drops.</p>{% endfor %}
+      </div>
+    </section>
+  {% endfor %}
+
+{% elif view == 'calendar' %}
+  <div class="cal-bar">
+    <span class="small muted">{{ cal.loads }} load{{ '' if cal.loads == 1 else 's' }}{% if cal.money %} · {{ cal.money | money }}{% endif %}</span>
+    <nav class="seg" aria-label="Show">{% for m in cal_modes %}<a href="{{ m.url }}" class="{{ 'on' if m.on }}" {% if m.on %}aria-current="true"{% endif %}>{{ m.label }}</a>{% endfor %}</nav>
+  </div>
+  <div class="chips cal-drivers" role="group" aria-label="Drivers">
+    <span class="chips-label">Drivers</span>
+    {% for d in cal_drivers %}<a class="chip small {{ 'on' if d.on }}" href="{{ d.url }}" aria-pressed="{{ 'true' if d.on else 'false' }}"><span class="cal-dot" style="background: {{ d.color }}"></span>{{ d.name }}</a>{% endfor %}
+  </div>
+  <div class="cal-wrap">
+    <section class="card cal" style="padding:0">
+      <div class="cal-head">{% for n in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] %}<div>{{ n }}</div>{% endfor %}</div>
+      <div class="cal-grid">
+        {% for c in cal.days %}
+        <button type="button" class="cal-day {{ 'out' if not c.in_month }} {{ 'past' if c.past }} {{ 'sel' if c.date.isoformat() == cal_sel }}" data-cal-day="{{ c.date.isoformat() }}"
+                aria-pressed="{{ 'true' if c.date.isoformat() == cal_sel else 'false' }}" aria-label="{{ c.date.strftime('%A %B %d') }}, {{ c.events | length }} stops">
+          <span class="cal-num-row"><span class="cal-num {{ 'today' if c.today }}">{{ c.date.day }}</span>{% if c.events %}<span class="cal-count">{{ c.events | length }}</span>{% endif %}</span>
+          {% for e in c.events[:3] %}<span class="cal-ev {{ e.status }} {{ 'problem' if e.problem }}"><span class="cal-dot" style="background: {{ e.color }}"></span><span class="cal-ev-t">{{ 'P' if e.kind == 'pickup' else 'D' }} {{ (e.driver or '').split(' ')[0].split('/')[0] }} · {{ e.place.split(',')[0] }}</span></span>{% endfor %}
+          {% if c.events | length > 3 %}<span class="cal-more">+{{ c.events | length - 3 }} more</span>{% endif %}
+        </button>
+        {% endfor %}
+      </div>
+    </section>
+    <aside class="card cal-side table-wrap" style="padding:0">
+      {% for c in cal.days if c.events or c.date.isoformat() == cal_sel %}
+      <div class="cal-panel" data-cal-panel="{{ c.date.isoformat() }}" {% if c.date.isoformat() != cal_sel %}hidden{% endif %}>
+        <div class="section-head"><h2>{{ c.date.strftime('%a %B %d') }}{{ ' · today' if c.today }}</h2><span class="small muted">{{ c.events | length }} stop{{ '' if c.events | length == 1 else 's' }}</span></div>
+        {% for e in c.events %}{{ ev_row(e, here, pick_drivers=pick_drivers) }}{% else %}<p class="empty-small">Nothing on this day.</p>{% endfor %}
+      </div>
+      {% endfor %}
+      <div class="cal-panel" data-cal-panel="empty" hidden><div class="section-head"><h2 id="cal-empty-title">This day</h2></div><p class="empty-small">Nothing on this day.</p></div>
+    </aside>
+  </div>
+  <p class="small muted">Click a day to see its pickups and drops below the calendar; click a load there for its stops, money and status. The dot is the driver's color.</p>
+
+{% elif view == 'preloads' %}
+  {{ combo_options('pretrailers', pre_trailer_opts) }}
+  {{ send_list(pre_send, 'sa-pre', here, 'the preloads on this page') }}
+  <div class="pre-bar">
+    <p class="small muted" style="margin:0">Each preload stays on the day the shipper loads it — it doesn't move when the driver's earlier load runs late. Click one to set its trailer, driver and status.</p>
+    <a class="btn small" href="/shipper-list{{ ('?yard=' ~ pre.at) if (pre.at | string).isdigit() else '' }}">Shipper list</a>
+    <nav class="seg" aria-label="Shipper">{% for p in pre_places %}<a href="{{ p.url }}" class="{{ 'on' if p.on }}" {% if p.on %}aria-current="true"{% endif %}>{{ p.label }}</a>{% endfor %}</nav>
+  </div>
+  <div class="table-wrap pre-scroll">
+    <section class="pre-grid" aria-label="Preloads by loading day">
+      {% for c in pre.cols %}
+      <div class="pre-col {{ 'yard' if c.yard }} {{ 'today' if c.today }}">
+        <div class="pre-col-h"><strong>{{ c.title }}</strong>{% if c.count %}<span class="count {{ 'warn' if c.yard }}">{{ c.count }}</span>{% endif %}</div>
+        {% if c.sub %}<span class="pre-col-sub">{{ c.sub }}</span>{% endif %}
+        {% for k in c.cards %}
+        <button type="button" class="pre-card {{ k.state }} {{ 'sel' if pre_sel == k.key }}" data-pre="{{ k.key }}" aria-pressed="{{ 'true' if pre_sel == k.key else 'false' }}">
+          <span class="pre-top"><strong class="mono">{{ k.bill_number or ('#' ~ k.id) }}</strong><span class="pre-st {{ k.state }}">{{ {'scheduled': 'Scheduled', 'yard': 'In yard', 'hooked': 'Hooked'}[k.state] }}</span></span>
+          <span class="pre-route">{% if pre.at in ('all', 'other') %}{{ k.pu_short }} {% endif %}→ {{ k.dr_place }}</span>
+          {% if c.yard %}<span class="pre-sub">loaded {{ k.day.strftime('%a %m/%d') }}</span>{% endif %}
+          <span class="pre-line {{ 'missing' if not k.trailer }}">{{ ('Trailer ' ~ k.trailer) if k.trailer else 'No trailer yet' }}</span>
+          <span class="pre-line {{ 'missing' if not k.drv else 'who' }}">{{ k.drv or 'No driver yet' }}</span>
+          {% if k.hook and k.state != 'hooked' %}<span class="pre-sub">hooks {{ k.hook.strftime('%a %m/%d') }}, after his drop</span>{% endif %}
+        </button>
+        {% else %}<span class="pre-none">{{ 'nothing waiting' if c.yard else 'no preloads' }}</span>{% endfor %}
+      </div>
+      {% endfor %}
+    </section>
+  </div>
+  {% if pre.later %}<p class="small muted" style="margin:6px 0 0">Later: {% for k in pre.later %}<button type="button" class="linkish" data-pre="{{ k.key }}">{{ k.bill_number or ('#' ~ k.id) }} ({{ k.day.strftime('%a %m/%d') }})</button>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+
+  {% for col in pre.cols %}{% for k in col.cards %}{{ pre_panel(k, here, pre_sel) }}{% endfor %}{% endfor %}
+  {% for k in pre.later %}{{ pre_panel(k, here, pre_sel) }}{% endfor %}
+
+  {% if pre.suggest %}
+  <section class="card pre-suggest">
+    <div class="section-head"><h2>Picking up at a preload yard — not on this page</h2><span class="small muted">next 7 days</span></div>
+    {% for l in pre.suggest %}
+    <div class="sug-row"><span class="mono">{{ l.bill_number or ('#' ~ l.id) }}</span><span>{{ l.pu_place }} → {{ l.dr_place }}</span><span class="small muted">{{ l.day.strftime('%a %m/%d') if l.day else '' }} · {{ l.driver }}</span>
+      <form method="post" action="/loads/{{ l.id }}/preload/mark" hx-post="/loads/{{ l.id }}/preload/mark" hx-swap="none"><input type="hidden" name="on" value="1"><input type="hidden" name="next" value="{{ here }}"><button class="btn small">It's a preload</button></form></div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card tp" aria-label="Trailers, last known location">
+    <div class="tp-head">
+      <h2>Trailers · last known location</h2>
+      <span class="small muted">From the loads: where each trailer was last loaded, dropped, left or hooked. No trailer GPS yet.</span>
+      <nav class="seg" aria-label="Show trailers">{% for f in tp_filters %}<a href="{{ f.url }}" class="{{ 'on' if f.on }}" {% if f.on %}aria-current="true"{% endif %}>{{ f.label }}</a>{% endfor %}</nav>
+    </div>
+    <div class="tp-grid">
+      {% for g in places.groups %}
+      <div class="tp-col {{ g.kind }}">
+        <div class="tp-col-h"><strong>{{ g.title }}</strong><span class="small muted">{{ g.n }} trailer{{ '' if g.n == 1 else 's' }}{% if g.kind in ('home', 'shipper') and g.n %} · {{ g.n_empty }} empty{% endif %}</span></div>
+        {% if g.kind == 'home' and not g.yard.city %}<p class="small muted tp-hint">Set our yard's city in <a href="/settings#yards">Settings</a> so trailers dropped there land here by themselves. "YARD" already does.</p>{% endif %}
+        {% for r in g.rows %}
+        <div class="tp-row">
+          <strong class="mono tp-num">{{ r.number }}</strong>
+          <span class="tp-mid">
+            {% if g.kind in ('road', 'else') %}<span>{% if r.driver_id %}<a href="/drivers/{{ r.driver_id }}">{{ r.place }}</a>{% else %}{{ r.place }}{% endif %}</span>{% endif %}
+            <span class="tp-how">{% if r.load_id %}<a href="/loads/{{ r.load_id }}">{{ r.how }}</a>{% else %}{{ r.how }}{% endif %}</span>
+          </span>
+          <span class="tp-right">
+            {% if r.state %}<span class="tp-st {{ r.state | lower | replace(' ', '-') }}">{{ r.state }}</span>{% endif %}
+            {% if r.age %}<span class="tp-age {{ 'old' if r.old }}">{{ r.age }}</span>{% endif %}
+            {% if g.kind != 'road' %}<button type="button" class="linkish small" data-reveal="loc-{{ r.id }}">Set location</button>{% endif %}
+          </span>
+          {% if g.kind != 'road' %}
+          <form method="post" action="/trailers/{{ r.id }}/location" hx-post="/trailers/{{ r.id }}/location" hx-swap="none" class="loc-form" id="loc-{{ r.id }}" hidden>
+            <input type="hidden" name="next" value="{{ here }}">
+            <label>Where<select name="place" data-loc-place>
+              {% for y in yards %}{% set v = 'YARD' if y.kind == 'home' else ((y.city ~ ', ' ~ (y.state or '')) if y.city else y.name) %}<option value="{{ v }}" {{ 'selected' if r.yard and r.yard.id == y.id }}>{{ y.name if y.kind == 'home' else (y.name ~ (' yard' if not y.name.lower().endswith('yard') else '')) }}</option>{% endfor %}
+              <option value="other" {{ 'selected' if not r.yard }}>Other place…</option></select></label>
+            <label class="loc-other">Other place<input name="other" placeholder="City, ST or shop name" value="{{ r.place if not r.yard and r.place and g.kind == 'else' else '' }}"></label>
+            <label>State<select name="state">{% for s_ in loc_states %}<option {{ 'selected' if r.state == s_ }}>{{ s_ }}</option>{% endfor %}</select></label>
+            <label class="loc-note">Note (optional)<input name="note" value="{{ r.note or '' }}" placeholder="e.g. needs tires"></label>
+            <span class="pc-actions">{% if r.manual %}<button class="btn small" name="clear" value="1">Back to automatic</button>{% endif %}<button type="button" class="btn small" data-reveal="loc-{{ r.id }}">Cancel</button><button class="btn small primary">Save</button></span>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}<p class="pre-none">{{ 'none' if not g.n else 'none with this filter' }}</p>{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <p class="small muted tp-foot">Not seen for {{ 10 }}+ days turns orange. "Set location" fixes a place by hand (it's cleared when a driver gets the trailer). Yards are set in <a href="/settings#yards">Settings</a>.</p>
+  </section>
+
+{% else %}
+  {{ send_list(week_send, 'sa-week', here, 'picking up ' ~ days[0].strftime('%a %m/%d') ~ ' – ' ~ days[-1].strftime('%a %m/%d')) }}
+  <div class="card table-wrap">
+    <div class="lanes">
+      <div class="lane head"><div>Driver</div>{% for d in days %}<div class="{{ 'today' if d == day }}" style="grid-column: span 6;">{{ d.strftime('%a %m/%d') }}{{ ' · today' if d == day }}</div>{% endfor %}</div>
+      {% for ln in lanes if not ln.hidden %}
+      <div class="lane" style="grid-template-rows: repeat({{ ln.rows }}, minmax(64px, auto)) auto;">
+        {% for d in days %}<div class="cell {{ 'today' if d == day else ('past' if d < day) }}" style="grid-column: {{ loop.index0 * 6 + 2 }} / span 6; grid-row: 1 / span {{ ln.rows }};"></div>{% endfor %}
+        <div class="who" style="grid-row: 1 / span {{ ln.rows }};">{% if ln.driver_id %}<span class="who-top"><a class="strong-link" href="/drivers/{{ ln.driver_id }}">{{ ln.name }}</a><button type="button" class="dots" data-reveal="aw-{{ ln.driver_id }}" aria-label="Set {{ ln.name }} away" title="Set away (vacation, home time…)">⋯</button></span>{% if ln.equip %}<span class="sub">{{ ln.equip }}</span>{% endif %}{% if ln.away %}<span class="away-tag">Away · {{ ln.away.text }}</span>{% endif %}
+          {{ away_form(ln.driver_id, ln.name, here, day.isoformat(), ln.away) }}{% else %}<strong>Unassigned</strong>{% endif %}</div>
+        {% for b in ln.bars %}
+          <button type="button" class="bar {{ b.status }} {{ 'problem' if b.problem }}" style="grid-column: {{ b.col }} / span {{ b.span }}; grid-row: {{ b.row }};"
+                  data-panel="lp-{{ b.key }}" aria-expanded="false" aria-controls="lp-{{ b.key }}" data-key="bar-{{ b.key }}" data-sig="{{ b.status }}{{ b.problem }}{{ b.driver_id }}">
+            <span class="bar-top"><strong>{{ b.route }}</strong>{% if b.more_tag %}<span class="more {{ b.ev.kind }}">{{ b.more_tag }}</span>{% endif %}{% if b.leg %}<span class="leg-tag">Leg {{ b.leg }}/2</span>{% endif %}{% if b.overlap %}<span class="overlap-tag" title="Overlaps {{ b.overlap }}">Overlaps</span>{% endif %}{% if b.pre and b.preloaded_trailer_number %}<span class="pre-trl" title="Preloaded on trailer {{ b.preloaded_trailer_number }}{{ ' · he hooks it ' ~ b.hook.strftime('%a') ~ ' after his drop' if b.hook }}">{{ b.preloaded_trailer_number }}</span>{% endif %}{% if b.leg == 2 and b.status == 'booked' and b.preloaded_trailer_number %}<span class="pre-trl" title="Loaded trailer waiting at {{ b.split_handoff }}">{{ b.preloaded_trailer_number }}</span>{% endif %}</span>
+            <span class="bar-bottom"><span class="when">{{ b.when }}</span>{% if b.problem %}<span class="late">{{ 'Not loaded' if b.status == 'booked' else 'Not delivered' }}</span>{% endif %}{{ status_tag(b.status, 1) }}</span>
+          </button>
+        {% endfor %}
+        {% for w in ln.strips %}
+          <div class="wait-strip {{ 'relay' if w.relay }} {{ 'away-strip' if w.away }}" style="grid-column: {{ w.col }} / span {{ w.span }}; grid-row: {{ w.row }};" title="{{ 'Loaded trailer waiting for leg 2' if w.relay else 'Trailer is loaded and waiting for the driver' }}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="13" height="10" rx="1"/><path d="M16 10h3l2 3v4h-5"/></svg>
+            {% if w.away %}<strong>Away</strong><span>{{ w.text }}</span>{% elif w.relay %}<strong>{{ w.trailer }}</strong><span>{{ w.text }}</span>{% else %}<strong>{{ w.trailer }} preloaded {{ w.day }}</strong><span>· waiting until the driver is free</span>{% endif %}
+          </div>
+        {% endfor %}
+        {% if ln.empty %}<div class="free {{ ln.empty.level }}" style="grid-column: {{ ln.empty.col }} / span {{ ln.empty.span }}; grid-row: {{ ln.empty.row }};"><strong>{{ ln.empty.tag }}</strong><span>{{ ln.empty.text }}</span></div>{% endif %}
+        {% for b in ln.bars %}{% if b.ev %}
+          <div class="lane-panel ev" id="lp-{{ b.key }}" hidden style="grid-row: {{ ln.rows + 1 }};">{{ ev_panel(b.ev, here, pick_drivers) }}</div>
+        {% endif %}{% endfor %}
+      </div>
+      {% endfor %}
+      {% set aw = lanes | selectattr('hidden') | list %}
+      {% if aw %}
+      <details class="away-group">
+        <summary><svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          <strong>Away ({{ aw | length }})</strong><span class="sub">{% for ln in aw %}{{ ln.name }} · {{ ln.away.text.split(' · ')[-1] }}{{ '   ·   ' if not loop.last }}{% endfor %}</span></summary>
+        {% for ln in aw %}
+        <div class="lane away-lane">
+          <div class="who"><strong>{{ ln.name }}</strong>{% if ln.equip %}<span class="sub">{{ ln.equip }}</span>{% endif %}</div>
+          <div class="away-block"><strong>Away</strong><span>{{ ln.away.text }}</span>
+            <button type="button" class="btn small" data-reveal="aw2-{{ ln.driver_id }}">Change</button>
+            <form method="post" action="/drivers/{{ ln.driver_id }}/away/end" hx-post="/drivers/{{ ln.driver_id }}/away/end" hx-swap="none" class="inline">
+              <input type="hidden" name="next" value="{{ here }}"><button class="btn small">Back now</button></form>
+            {{ away_form(ln.driver_id, ln.name, here, day.isoformat(), ln.away, 'aw2-' ~ ln.driver_id) }}
+          </div>
+        </div>
+        {% endfor %}
+      </details>
+      {% endif %}
+    </div>
+  </div>
+  <p class="small muted">Each bar runs from pickup to drop at its real pickup and drop times (office time). Loads go on one line when the next pickup is at or after the drop; "Overlaps" marks real conflicts. Click a bar for its stops, money and status.</p>
+{% endif %}
+</div>
+{% endblock %}

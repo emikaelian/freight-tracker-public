@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% from "_macros.html" import drive_tag %}
+{% block title %}BOLs · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/bols"{% endblock %}
+{% block content %}
+<div class="page-head ph48">
+  <div><h1>BOLs</h1>
+    <p class="ph-sub">From Telegram, email, the Drive BOL folders and the load pages. <strong>Accept</strong> = saved (the load is Delivered once every stop has one) · <strong>Reject</strong> = the driver is asked again.</p></div>
+  <div class="head-right bol-tools">
+    <button type="button" class="btn small" id="bol-notify" hidden>🔔 Turn on notifications</button>
+    <label class="check-inline small"><input type="checkbox" id="bol-sound"> Sound</label>
+  </div>
+</div>
+{% if not tg_on and not mail_on %}
+<div class="flash warn">Telegram and email aren't set up yet (TELEGRAM_BOT_TOKEN, MAIL_USER + MAIL_PASSWORD in .env), so only BOLs you upload on a load page show up here.</div>
+{% endif %}
+
+{% if new_docs %}{# v5.2 documents from the driver app nobody opened yet #}
+<section class="card ldoc-new" id="new-docs">
+  <div class="section-title"><strong>New documents from drivers · {{ new_docs | length }}</strong>
+    <span class="small muted">lumper receipts, scale tickets, photos… - "New" until someone opens it</span></div>
+  {% for d in new_docs %}
+  <div class="ldoc-line"><a href="/loads/{{ d.load_id }}/docs/{{ d.id }}" target="_blank" rel="noopener"><strong>{{ d.name }}</strong></a>
+    {% if d.amount is not none %}<span class="tag warn">{{ d.amount | money }}</span>{% endif %}
+    <span class="small muted">{{ d.driver_name or 'Driver' }} · <a href="/loads/{{ d.load_id }}#docs">load {{ d.bill_number or d.load_id }}</a> · {{ d.stop_text }} · {{ d.created_at | dt('%a %m/%d %I:%M %p') }}</span></div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<nav class="tabs bol-tabs" aria-label="BOL lists">
+  {% for k, lab, n in (('review', 'To review', counts.get('review')), ('waiting', 'Waiting for BOL', waiting | length), ('accepted', 'Accepted', none), ('rejected', 'Rejected', none), ('unmatched', 'Not matched in Drive', unmatched | length if watch.on else none)) %}
+  {% if k != 'unmatched' or watch.on %}<a href="/bols?tab={{ k }}" class="{{ 'on' if tab == k }}" {{ 'aria-current=page' if tab == k }}>{{ lab }}{% if n %}<span class="count {{ 'warn' if k in ('review', 'waiting') }}">{{ n }}</span>{% endif %}</a>{% endif %}
+  {% endfor %}
+</nav>
+
+{% if tab in ('review', 'accepted', 'rejected') %}
+<div class="bol48 {{ 'with-pv' if rows }}">
+<section class="card bol-list" id="bol-list" data-tab="{{ tab }}">
+  {% for b in rows %}
+  <article class="bol-row {{ b.status }}" id="bol-{{ b.id }}">
+    {% if b.source == 'manual' %}
+    <span class="bol-thumb manual" title="Marked received without a file"><span class="pg"></span><small>no file</small></span>
+    {% elif b.source == 'drive' and b.drive_file_id %}
+    <a class="bol-thumb" href="/bols/{{ b.id }}/file" target="_blank" rel="noopener" title="Open it in Google Drive">
+      <span class="pg"></span><small>in Drive ↗</small>
+    </a>
+    {% else %}
+    <a class="bol-thumb" href="/bols/{{ b.id }}/file" target="_blank" rel="noopener" title="Open the PDF">
+      <span class="pg"></span>{% if b.pages > 1 %}<span class="pg two"></span>{% endif %}
+      <small>{{ b.pages }} page{{ 's' if b.pages != 1 }}</small>
+    </a>
+    {% endif %}
+    <div class="bol-main">
+      <div class="bol-title">
+        {% if b.load_id %}<a class="mono" href="/loads/{{ b.load_id }}"><strong>{{ b.bill_number or ('#' ~ b.load_id) }}</strong></a>{% else %}<strong class="muted">Load not known</strong>{% endif %}
+        {% if b.driver %}<span>{{ b.driver }}</span>{% endif %}
+        <span class="bol-src {{ b.source }}">{{ b.src_text }}</span>
+        {% if b.status == 'asking' %}<span class="tag warn">driver is picking the load…</span>{% endif %}
+      </div>
+      <div class="small">
+        {% if b.stop_text %}{{ b.stop_text }}{% elif b.need_stop %}<span class="bad">Which stop?</span>{% endif %}
+        {% if b.note %}<span class="muted"> · {{ b.note }}</span>{% endif %}
+      </div>
+      <div class="small muted">received {{ b.received_at | dt('%a %m/%d %I:%M %p') }}{% if b.sender %} · {{ b.sender }}{% endif %}
+        {% if b.decided_at and b.status in ('accepted', 'rejected') %} · {{ b.status }} {{ b.decided_at | dt('%a %m/%d %I:%M %p') }}{% endif %}</div>
+      {% if b.status == 'rejected' and b.reject_reason %}<div class="small bad">✕ {{ b.reject_reason }}</div>{% endif %}
+      {% if b.drive %}<div class="small">{{ drive_tag(b, '/bols?tab=' ~ tab ~ '#bol-' ~ b.id) }}</div>{% endif %}
+
+      {% if (b.status in ('review', 'asking') and (not b.load_id or b.drops | length > 1)) or (b.status == 'accepted' and b.drops | length > 1) %}
+      <form method="post" action="/bols/{{ b.id }}/target" class="inline-form bol-pick">
+        <input type="hidden" name="next" value="/bols#bol-{{ b.id }}">
+        {% if not b.load_id %}
+          <label>Load
+            <select name="load_id" required>
+              <option value="">Pick the load…</option>
+              {% for o in b.loads %}<option value="{{ o.id }}">{{ o.label }}</option>{% endfor %}
+            </select></label>
+          {% if not b.loads %}<span class="small muted">No recent loads for this driver{% if not b.driver %} (unknown sender){% endif %}.</span>{% endif %}
+        {% else %}
+          <label>Stop
+            <select name="stop_id" required>
+              <option value="">Which stop?</option>
+              {% for s in b.drops %}<option value="{{ s.id }}" {{ 'selected' if s.id == b.stop_id and not b.all_stops }}>{{ s.label }}</option>{% endfor %}
+              <option value="all" {{ 'selected' if b.all_stops }}>SOLO BOL — one BOL for all stops</option>
+            </select></label>
+        {% endif %}
+        <button class="btn small">Save</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="bol-actions">
+      {% if b.source != 'manual' %}
+      <a class="btn small" href="/bols/{{ b.id }}/file" target="_blank" rel="noopener">{{ 'Open in Drive ↗' if b.source == 'drive' and b.drive_file_id else 'Open' }}</a>
+      <a class="btn small" href="/bols/{{ b.id }}/file?download=1" title="{{ b.file_name }}">⬇</a>
+      {% endif %}
+      {% if b.status in ('review', 'asking') %}
+        <button type="button" class="btn small" data-reveal="del-{{ b.id }}" title="Remove it from the app (a test, a wrong file, a duplicate) - the driver isn't told">🗑</button>
+        {% if b.load_id and b.source not in ('drive', 'manual') %}<button type="button" class="btn small" data-reveal="pu-{{ b.id }}" title="Not the delivery BOL (from the pickup, sent before unloading) - move it to the load's Documents">📎 BOL PU…</button>{% endif %}
+        <button type="button" class="btn small danger-outline" data-reveal="rej-{{ b.id }}">Reject…</button>
+        <form method="post" action="/bols/{{ b.id }}/accept" class="inline"><input type="hidden" name="next" value="/bols">
+          <button class="btn small ok" {{ 'disabled title="Pick the load / stop first"' | safe if (not b.load_id or b.need_stop) }}>✓ Accept</button></form>
+      {% else %}
+        <form method="post" action="/bols/{{ b.id }}/undo" class="inline"><input type="hidden" name="next" value="/bols?tab={{ tab }}"><button class="btn small">Undo</button></form>
+        {% if b.status == 'rejected' %}<button type="button" class="btn small" data-reveal="del-{{ b.id }}" title="Remove it from the app for good">🗑</button>{% endif %}
+      {% endif %}
+    </div>
+    {% if b.status in ('review', 'asking', 'rejected') %}
+    <form method="post" action="/bols/{{ b.id }}/delete" class="bol-reject" id="del-{{ b.id }}" hidden>
+      <input type="hidden" name="next" value="/bols{{ '?tab=' ~ tab if tab != 'review' }}">
+      <strong>Delete this file from the app for good?</strong>
+      <span class="small muted">For tests, wrong files or duplicates. The driver isn't told (use Reject… to ask him for a new one).</span>
+      <div><button class="btn small danger">🗑 Delete</button> <button type="button" class="btn small" data-reveal="del-{{ b.id }}">Cancel</button></div>
+    </form>
+    {% endif %}
+    {% if b.status in ('review', 'asking') and b.load_id and b.source not in ('drive', 'manual') %}
+    {# v5.3.13 (owner): not the delivery BOL -> the load's Documents (the driver isn't told) #}
+    <form method="post" action="/bols/{{ b.id }}/to-docs" class="bol-reject bol-pu" id="pu-{{ b.id }}" hidden>
+      <input type="hidden" name="next" value="/bols">
+      <strong>Not the delivery BOL — move it to the load's Documents</strong>
+      <span class="small muted">Load {{ b.bill_number or ('#' ~ b.load_id) }} keeps waiting for its BOL after unloading. The driver isn't told.</span>
+      <div class="bol-pu-row"><label class="small">What is it<select name="kind">{% for k, v in doc_kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == 'pu_bol' }}>{{ v }}</option>{% endfor %}</select></label>
+        <button class="btn small primary">📎 Move to Documents</button> <button type="button" class="btn small" data-reveal="pu-{{ b.id }}">Cancel</button></div>
+    </form>
+    {% endif %}
+    {% if b.status in ('review', 'asking') %}
+    <form method="post" action="/bols/{{ b.id }}/reject" class="bol-reject" id="rej-{{ b.id }}" hidden>
+      <input type="hidden" name="next" value="/bols">
+      <strong>Reject — {{ 'the driver gets this message' if b.source != 'upload' else 'reason' }}</strong>
+      <div class="chips">{% for r in reasons %}<label class="chip"><input type="radio" name="reason" value="{{ r }}" {{ 'checked' if loop.first }}> {{ r }}</label>{% endfor %}</div>
+      <label class="small">Or write it<input name="other" placeholder="e.g. the receiver's signature is cut off" maxlength="200"></label>
+      <div><button class="btn small danger">Reject and ask again</button> <button type="button" class="btn small" data-reveal="rej-{{ b.id }}">Cancel</button></div>
+    </form>
+    {% endif %}
+  </article>
+  {% else %}
+  <p class="muted" style="margin:6px 0">{% if tab == 'review' %}Nothing to review. New BOLs from drivers show up here by themselves.{% else %}None yet.{% endif %}</p>
+  {% endfor %}
+</section>
+
+<aside class="card bol-pv" id="bol-pv" {{ 'hidden' if not rows }}>
+  <div class="bol-pv-h"><span class="cap" id="bol-pv-t">Preview</span><a class="small" id="bol-pv-open" href="#" target="_blank" rel="noopener">open ↗</a></div>
+  <iframe id="bol-pv-f" title="BOL preview" loading="lazy"></iframe>
+  <p class="small muted" id="bol-pv-none">Click a BOL on the left to see it here.</p>
+</aside>
+</div>
+{% endif %}
+{% if tab in ('review', 'unmatched') %}
+{% if watch.on %}
+<form method="post" action="/bols/drive-rescan" class="inline-form" style="margin-top:14px;align-items:center">
+  <button class="btn small">↻ Look again in the Drive BOL folders</button>
+  <span class="small muted">every folder, last 120 days — picks up older BOLs, and files that matched no load before (renamed since, or the load came later){% if watch.at %} · last look {{ watch.at | dt('%a %I:%M %p') }}{% endif %}</span>
+</form>
+{% endif %}
+{% endif %}
+{% if tab == 'unmatched' and watch.on %}{% if not unmatched %}<p class="card small muted" style="padding:14px 16px">Every file in the Drive BOL folders matched a load. ✓</p>{% endif %}{% endif %}
+{% if tab == 'unmatched' and watch.on and unmatched %}
+<section class="card" id="drive-unmatched" style="margin-top:14px">
+  <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+  <h3 style="margin:0 0 6px;flex:1">In the Drive BOL folders, not matched <span class="small muted">({{ unmatched | length }}) · no load # the app knows in the file name — rename it with the load # (e.g. "… 132139962 BOL.pdf", "… BOL2" for the 2nd drop, "… SOLO BOL" for one BOL for all stops) or upload it on the load. Old loads delivered before their rate cons were in the app: take them off the list.</span></h3>
+  <form method="post" action="/bols/drive-files/hide" class="inline"><input type="hidden" name="all" value="1">
+    <button class="btn small" title="Only off this list - the files stay in Drive">Remove all from the list</button></form>
+  </div>
+  <div class="table-scroll"><table class="tight">
+    <thead><tr><th>File</th><th>Folder</th><th>Seen</th><th>Why</th><th></th></tr></thead>
+    <tbody>{% for u in unmatched %}
+      <tr><td>{% if u.web_link %}<a href="{{ u.web_link }}" target="_blank" rel="noopener">{{ u.name }}</a>{% else %}{{ u.name }}{% endif %}</td>
+        <td class="small">{{ u.folder_name }}</td><td class="small nowrap">{{ u.seen_at | dt('%a %m/%d %I:%M %p') }}</td><td class="small muted">{{ u.note or u.result }}</td>
+        <td class="r"><form method="post" action="/bols/drive-files/hide" class="inline"><input type="hidden" name="file_id" value="{{ u.drive_file_id }}">
+          <button class="btn small" aria-label="Remove from the list" title="Off this list - the file stays in Drive">✕</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% if tab == 'waiting' %}
+<section class="card bw-card" id="waiting" style="margin-top:14px;padding:0">
+  <h3 class="bw-h">Waiting for BOL <span class="small muted">· still Loaded after the drop date, or marked delivered / paid up front without a BOL (the same loads as on Factoring) · act right here: upload it, mark it received, or ask the driver</span></h3>
+  {% if waiting %}
+  {% for w in waiting %}
+  <details class="bw" id="bw-{{ w.id }}">
+    <summary>
+      <span class="bw-load"><a class="mono" href="/loads/{{ w.id }}#bol">{{ w.bill_number or ('#' ~ w.id) }}</a>
+        <span class="small muted">{{ w.route }}</span></span>
+      <span class="bw-drv">{% if w.driver_id %}<a href="/drivers/{{ w.driver_id }}">{{ w.driver }}</a>{% else %}<span class="muted">no driver</span>{% endif %}
+        {% if w.truck_number or w.trailer_number %}<span class="small muted">{{ w.truck_number or '—' }} / {{ w.trailer_number or '—' }}</span>{% endif %}</span>
+      <span class="bw-date">{{ w.drop_date | d('%a %m/%d') }}
+        {% if w.late_days and w.late_days > 0 %}<span class="small {{ 'bad' if w.late_days > 2 else 'muted' }}">{{ w.late_days }} day{{ 's' if w.late_days != 1 }} ago</span>{% endif %}
+        {% if w.status == 'delivered' %}<span class="small warn-text" title="Marked delivered by hand - the BOL never came in">delivered, no BOL</span>
+        {% elif w.pay_week %}<span class="small" style="color:#6d28d9" title="On a check already - the BOL is still needed for factoring">paid up front</span>{% endif %}</span>
+      <span class="bw-n"><span class="tag {{ 'warn' if w.have else '' }}">{{ w.have }} of {{ w.drops }}</span>{% if w.in_review %} <a class="tag" href="/bols#bol-list">one to review</a>{% endif %}</span>
+      <span class="bw-acts">
+        {% if w.rc_link %}<a class="btn small" href="{{ w.rc_link }}" target="_blank" rel="noopener" title="Open the rate con">RC</a>{% endif %}
+        {% if not w.multi %}
+        <form method="post" action="/loads/{{ w.id }}/bols" enctype="multipart/form-data" class="inline">
+          <input type="hidden" name="next" value="/bols?tab=waiting">
+          <label class="btn small primary" title="PDF or photos — accepted right away">⬆ Upload BOL<input type="file" name="files" multiple accept="application/pdf,image/*" hidden data-autosubmit></label></form>
+        <form method="post" action="/loads/{{ w.id }}/bols/received" class="inline"><input type="hidden" name="next" value="/bols?tab=waiting">
+          <button class="btn small ok-outline" title="Paper BOL / handled outside the app — counts like an accepted BOL">✓ Received, no file</button></form>
+        {% endif %}
+        <form method="post" action="/loads/{{ w.id }}/bol-skip" class="inline"><input type="hidden" name="next" value="/bols?tab=waiting">
+          <button class="btn small" title="Take it off this list — the load becomes Delivered with no BOL. Undo on the load page.">✕ No BOL needed</button></form>
+        {% if w.can_ask %}<form method="post" action="/loads/{{ w.id }}/ask-bol" class="inline"><input type="hidden" name="next" value="/bols?tab=waiting">
+          <button class="btn small" title="By {{ w.ask_how }}">📨 Ask driver</button></form>{% endif %}
+        <span class="bw-chev" aria-hidden="true">▾</span>
+      </span>
+    </summary>
+    <div class="bw-panel">
+      {% for x in w.stops %}
+      <div class="bw-stop">
+        <span class="bw-stop-name">{% if w.multi %}<span class="badge drop">D{{ x.n }}</span> {% endif %}{{ x.label.split(' · ')[-1] }}
+          {% if x.ok %}<span class="tag s-done">✓ has its BOL</span>{% else %}<span class="tag warn">no BOL yet</span>{% endif %}</span>
+        <span class="bw-files">
+          {% for b in x.bols %}
+            {% if b.source == 'manual' %}<span class="bol-chip {{ b.status }}">✓ Received, no file{% if b.note and b.note != 'received without a file' %} · {{ b.note }}{% endif %}</span>
+            {% else %}<a class="bol-chip {{ b.status }}" href="/bols/{{ b.id }}/file" target="_blank" rel="noopener">{{ '✓' if b.status == 'accepted' else ('✕' if b.status == 'rejected' else '…') }} {{ {'telegram': 'Telegram', 'email': 'Email', 'upload': 'Uploaded', 'drive': 'Drive folder'}.get(b.source, b.source) }} · {{ b.received_at | dt('%m/%d %I:%M %p') }}</a>
+              {% if b.status in ('review', 'asking') %}<a class="small" href="/bols#bol-{{ b.id }}">review →</a>{% endif %}{% endif %}
+          {% else %}<span class="small muted">nothing received</span>{% endfor %}
+        </span>
+        {% if not x.ok %}
+        <span class="bw-stop-acts">
+          <form method="post" action="/loads/{{ w.id }}/bols" enctype="multipart/form-data" class="inline">
+            <input type="hidden" name="next" value="/bols#bw-{{ w.id }}"><input type="hidden" name="stop_id" value="{{ x.stop.id }}">
+            <label class="btn small primary">⬆ Upload BOL<input type="file" name="files" multiple accept="application/pdf,image/*" hidden data-autosubmit></label></form>
+          <form method="post" action="/loads/{{ w.id }}/bols/received" class="inline-form bw-rcv">
+            <input type="hidden" name="next" value="/bols#bw-{{ w.id }}"><input type="hidden" name="stop_id" value="{{ x.stop.id }}">
+            <input name="note" maxlength="200" placeholder="Note (optional), e.g. paper BOL in the office" aria-label="Note">
+            <button class="btn small ok-outline">✓ Received, no file</button></form>
+        </span>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <div class="bw-foot small muted">
+        {% if w.broker_name %}{{ w.broker_name }} · {% endif %}
+        {% if w.asked_at %}asked the driver {{ w.asked_at | dt('%a %m/%d %I:%M %p') }} · {% endif %}
+        {% if not w.can_ask %}driver not reachable here (no Telegram / email) · {% endif %}
+        <a href="/loads/{{ w.id }}">open the load →</a>
+      </div>
+    </div>
+  </details>
+  {% endfor %}
+  {% else %}<p class="small muted" style="margin:0;padding:14px 16px">None — every load past its drop date has its BOLs.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

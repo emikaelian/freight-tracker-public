@@ -1,0 +1,20 @@
+# Secrets and real data - never commit
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*service-account*.json
+*.sql
+*.sql.gz
+*.dump
+!app/schema.sql
+docker-compose.override.yml
+
+# Local
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+.claude/

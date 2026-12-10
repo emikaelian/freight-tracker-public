@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Roles · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+{# v5.0: super admin only - what each role may do: None / View / Edit per area. Changes apply on the next click. #}
+<div class="page-head ph48">
+  <div><h1>Roles</h1>
+    <p class="ph-sub">What each role can do · None = hidden · View = can look · Edit = can change</p></div>
+  <div class="head-right">
+    <nav class="seg"><a href="/settings/users">Users</a><a class="on" href="/settings/roles">Roles</a><a href="/settings/log">Sign-in log</a></nav>
+  </div>
+</div>
+
+<form method="post" action="/settings/roles/save" class="card roles-card" style="padding:0">
+<div style="overflow-x:auto">
+<table class="roles-tbl">
+  <thead><tr><th>Area</th>
+    {% for r in roles %}<th>{{ r.name }}<br><span class="small muted">{{ r.users }} {{ 'person' if r.users == 1 else 'people' }}</span></th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for a, label in areas %}
+  <tr><td>{{ label }}</td>
+    {% for r in roles %}<td>
+      {% if r.locked %}<span class="lv lv-edit" title="The super admin can always do everything">Edit</span>
+      {% else %}<select name="p_{{ r.id }}_{{ a }}" data-native aria-label="{{ r.name }} · {{ label }}" class="lv-sel lv-{{ r.perms[a] }}">
+        {% for lv in ('none', 'view', 'edit') %}<option value="{{ lv }}" {{ 'selected' if r.perms[a] == lv }}>{{ lv | capitalize }}</option>{% endfor %}
+      </select>{% endif %}
+    </td>{% endfor %}</tr>
+  {% endfor %}
+  <tr><td>Users, roles, sign-in log</td>{% for r in roles %}<td><span class="lv {{ 'lv-edit' if r.locked else 'lv-none' }}">{{ 'Edit' if r.locked else 'None' }}</span></td>{% endfor %}</tr>
+  </tbody>
+</table>
+</div>
+<div class="roles-save"><button class="btn primary">Save</button>
+  <span class="small muted">Only the super admin manages users and roles, so nobody can give themselves more rights.</span></div>
+</form>
+
+<div class="cards2">
+  <section class="card">
+    <h3>Add a role</h3>
+    <form method="post" action="/settings/roles/add" class="inline-form">
+      <label>Name <input name="name" placeholder="e.g. Accounting" required></label>
+      <label>Start from <select name="copy_from"><option value="0">Nothing allowed</option>
+        {% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></label>
+      <button class="btn">Add</button>
+    </form>
+  </section>
+  {% set custom = roles | selectattr('built_in', 'equalto', false) | list %}
+  {% if custom %}
+  <section class="card">
+    <h3>Your roles</h3>
+    {% for r in custom %}
+    <div class="acc-row">
+      <form method="post" action="/settings/roles/{{ r.id }}/rename" class="inline-form" style="flex:1">
+        <label>Name <input name="name" value="{{ r.name }}" required></label><button class="btn small">Rename</button></form>
+      <form method="post" action="/settings/roles/{{ r.id }}/delete" class="inline" onsubmit='return confirm({{ ("Delete the role " ~ r.name ~ "?") | tojson }})'>
+        <button class="btn small" {{ 'disabled title="Someone still has this role"' | safe if r.users }}>Delete</button></form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

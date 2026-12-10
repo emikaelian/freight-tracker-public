@@ -1,0 +1,86 @@
+{% from "_macros.html" import live_open, status_tag, combo, combo_options, otr_tag %}
+{# v4.8 board BI: pick the driver + Assign on each row, ⋮ for the rest (no tick boxes, no bar) #}
+{{ combo_options('drivers', pick_drivers) }}{{ combo_options('trailers', trailer_opts) }}
+<p class="small muted" style="margin:-4px 0 12px">From the {% if folder %}<a href="https://drive.google.com/drive/folders/{{ folder }}" target="_blank" rel="noopener">Unassigned folder</a>{% else %}Unassigned folder (set UNASSIGNED_FOLDER_ID in .env){% endif %}.
+  Assigning moves the PDF into the driver's folder and renames it <span class="mono">PICKUP CITY ST-DROP CITY ST TRUCK # BILL #</span>.
+  A preload can wait here without a driver — it shows on Preloads and the Shipper list as "driver not known yet".</p>
+{% if waiting %}<div class="flash warn">{{ waiting }} PDF(s) in the Unassigned folder are still being read or couldn't be read — see <a href="/files?driver=none">Files</a>.</div>{% endif %}
+
+{{ live_open(here) }}
+{% if loads %}
+<div class="table-scroll">
+<table class="loads48 un48 cards-on-phone">
+  <thead><tr><th>Load #</th><th>Route</th><th>Pick-up</th><th>Drop</th><th class="r">Rate</th><th>Preloaded on</th><th>Driver</th><th></th></tr></thead>
+  <tbody>
+  {% for l in loads %}
+    {% set stops = l.stops or [] %}{% set pu = stops | selectattr('kind', 'equalto', 'pickup') | list %}{% set dr = stops | selectattr('kind', 'equalto', 'drop') | list %}
+    {% set tr_ = (trailer_opts | selectattr('id', 'equalto', l.preloaded_trailer_id) | first) if l.preloaded_trailer_id else none %}
+    <tr class="{{ 'flag' if l.review_reasons }}" data-key="un-{{ l.id }}">
+      <td class="mono nowrap"><a href="/loads/{{ l.id }}">{{ l.bill_number or '—' }}</a>{% for r in l.review_reasons %}{% if not r.startswith('OTR: ') %} <span class="tag warn" title="{{ r }}">check</span>{% endif %}{% endfor %}
+        {%- set ot = (otr_tags | default({})).get(l.id) %}{% if ot %} {{ otr_tag(ot, quiet=True, on=otr_on | default(False)) }}{% endif %}</td>
+      <td class="route">{% if pu %}{{ (pu[0].city or pu[0].name or '') | upper }}{{ (' ' ~ pu[0].state) if pu[0].state }}{% endif %} → {% if dr %}{{ (dr[-1].city or dr[-1].name or '') | upper }}{{ (' ' ~ dr[-1].state) if dr[-1].state }}{% endif %}{% if stops | length > 2 %} <span class="small muted">· {{ stops | length }} stops</span>{% endif %}</td>
+      <td class="nowrap">{{ l.pickup_date | d('%a %m/%d') if l.pickup_date else '—' }}</td>
+      <td class="nowrap">{{ l.drop_date | d('%a %m/%d') if l.drop_date else '—' }}</td>
+      <td class="r nowrap"><strong>{{ l.total_usd | money }}</strong></td>
+      <td class="nowrap">{% if tr_ %}<span class="pre-trl">{{ tr_.main }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>
+        <form method="post" action="/loads/{{ l.id }}/assign" hx-post="/loads/{{ l.id }}/assign" hx-swap="none" class="assign48">
+          <input type="hidden" name="next" value="/loads?tab=unassigned">
+          {{ combo('driver_id', 'drivers', 'Driver for load ' ~ (l.bill_number or l.id), 'Pick the driver…', required=True, cls='compact') }}
+          <button class="btn small primary">Assign</button>
+        </form>
+      </td>
+      <td class="r"><details class="row-menu"><summary class="dots" aria-label="More">⋮</summary><div class="row-menu-pop">
+        {% for fl in (l.files or []) %}<a href="{{ fl.link }}" target="_blank" rel="noopener">📄 Open the RC{% if (l.files | length) > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+        <button type="button" data-panel="up-{{ l.id }}" data-show="pre">🟨 It's a preload…</button>
+        <button type="button" data-panel="up-{{ l.id }}" data-show="attach"><strong>📎 It's not a new load…</strong></button>
+        <a href="/loads/{{ l.id }}/edit">✎ Edit the load</a>
+        <a href="/loads/{{ l.id }}">Open the load</a>
+        {% if can('loads', 'edit') %}<hr>
+        {# v5.3.14 (owner): delete right here - its PDF is remembered as ignored (not read again), Drive isn't touched #}
+        <form method="post" action="/loads/{{ l.id }}/delete"
+              onsubmit='return confirm({{ ("Delete load " ~ (l.bill_number or l.id) ~ "? Its PDF stays in the Unassigned folder in Drive and won't be read again (Rate cons → retry brings it back).") | tojson }})'>
+          <input type="hidden" name="next" value="/loads?tab=unassigned"><button class="bad-text">🗑 Delete the load…</button></form>{% endif %}
+      </div></details></td>
+    </tr>
+    <tr class="row-panel" id="up-{{ l.id }}" hidden><td colspan="8"><div data-part="pre">
+      <form method="post" action="/loads/{{ l.id }}/preload" class="rp-fields preload-form">
+        <input type="hidden" name="next" value="/loads?tab=unassigned">
+        <strong class="rp-mv-t">Preloaded on trailer</strong>
+        {{ combo('trailer_id', 'trailers', 'Preloaded trailer for load ' ~ (l.bill_number or l.id), 'Search trailer # or place…',
+                 extras=[('', 'None', 'not preloaded')], value=(l.preloaded_trailer_id if l.preloaded_trailer_id else ''),
+                 current=tr_, autosubmit=True, cls='compact') }}
+        <button class="btn small primary">Save</button>
+        <button type="button" class="btn small" data-panel="up-{{ l.id }}" data-show="pre">Cancel</button>
+      </form></div>
+      {# v5.3.13 (owner): a BOL PU / lumper… read as a load -> that load's Documents; or a newer rate con -> merge #}
+      <div data-part="attach" hidden>
+      <form method="post" action="/loads/{{ l.id }}/attach" class="rp-fields attach-form" data-what-form>
+        <input type="hidden" name="next" value="/loads?tab=unassigned">
+        <strong class="rp-mv-t att-t">This PDF is not a new load</strong>
+        <div class="att-what"><span class="seg seg-radio">
+          <label><input type="radio" name="what" value="doc" checked> 📎 A document for a load</label>
+          <label><input type="radio" name="what" value="same"> 🔁 The same load — a newer rate con</label></span></div>
+        <label class="att-load">Load<select name="target" required>
+          <option value="">Pick the load…</option>
+          {% set ns = namespace(picked=false) %}
+          {% for a in attach_loads %}{% set same = l.bill_number and a.bill_number == l.bill_number %}
+          <option value="{{ a.id }}" data-sub="{{ ('PU ' ~ (a.pickup_date | d('%a %m/%d'))) if a.pickup_date else 'no pickup date' }}{{ (' · ' ~ a.broker_name) if a.broker_name }}"
+            {% if same %}data-tag="same load #" data-tone="blue"{% endif %} {% if same and not ns.picked %}selected{% set ns.picked = true %}{% endif %}>{{ a.label }}</option>{% endfor %}
+        </select></label>
+        <label data-for-what="doc">What is it<select name="kind">{% for k, v in doc_kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == 'pu_bol' }}>{{ v }}</option>{% endfor %}</select></label>
+        <button class="btn small primary" data-for-what="doc">Attach to the load</button>
+        <button class="btn small primary" data-for-what="same" hidden
+                onclick="return confirm('Merge? This PDF becomes that load\'s newest rate con - it sets the total and dates.')">Merge into the load</button>
+        <button type="button" class="btn small" data-panel="up-{{ l.id }}" data-show="attach">Cancel</button>
+        <span class="small muted att-note" data-for-what="doc">The load's rate, dates and stops don't change. This row leaves Unassigned; in Drive the PDF moves to that driver's folder, named "&lt;load #&gt; BOL PU" (or what you picked).</span>
+        <span class="small muted att-note" data-for-what="same" hidden>Like a revised rate con: this PDF becomes that load's newest rate con and sets its total and dates. BOLs and everything sent are kept.</span>
+      </form></div></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="card"><p class="empty">Nothing waiting. New PDFs in the Unassigned folder show up here within a couple of minutes.</p></div>
+{% endif %}
+</div>

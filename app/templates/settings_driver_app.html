@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Driver app · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+{# v5.1: Settings -> Driver app. The invite email (same text for every driver), how long drivers stay signed in,
+   when a driver sees a load, and whether drivers see the gross (used from the Settlements step on). #}
+<div class="page-head ph48">
+  <div><h1>Driver app</h1>
+    <p class="ph-sub">One text and one set of rules for every driver · invites are sent from each driver's page</p></div>
+  <div class="head-right"><a class="btn small" href="/settings">Back to Settings</a></div>
+</div>
+{% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+
+<form method="post" action="/settings/driver-app" class="dapp-set">
+<div class="cards2">
+  <section class="card">
+    <h3>Invite email</h3>
+    <label>Subject<input name="subject" maxlength="200" value="{{ subj }}" required></label>
+    <label>Message<textarea name="body" rows="11" maxlength="4000" required>{{ body }}</textarea></label>
+    <p class="small muted" style="margin:0">Fill-ins - the app puts in the right words for each driver:</p>
+    <ul class="small fillins">{% for k, lab in fillins %}<li><code>{{ k }}</code> {{ lab }}</li>{% endfor %}</ul>
+    <div class="inline-form">
+      <button class="btn small" name="action" value="preview">Preview</button>
+      <button class="btn small" name="action" value="default" formnovalidate>Back to the default text</button>
+      <button class="btn small" formaction="/settings/driver-app/test" {{ 'disabled' if not mail_ready }}
+              title="Sends the preview to your own email">Send a test to me</button>
+    </div>
+  </section>
+  <section class="card">
+    <h3>Preview{% if previewing %} <span class="tag">not saved yet</span>{% endif %}</h3>
+    <p class="small muted" style="margin:0 0 6px">As a driver would get it (sample name).</p>
+    <div class="mail-prev">
+      <div class="mail-subj">{{ prev_subj }}</div>
+      <div class="mail-body">{{ prev_body }}</div>
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-top:14px">
+  <h3>Rules</h3>
+  <div class="dapp-rules">
+    <label>When a driver sees a load
+      <select name="sees">{% for k, lab in sees_opts %}<option value="{{ k }}" {{ 'selected' if sees == k }}>{{ lab }}</option>{% endfor %}</select>
+      <span class="small muted">"Sent" = after you send it to him (Telegram / email). "Assigned" = as soon as he's picked as the driver.</span></label>
+    <label>Drivers stay signed in
+      <span class="inline-form"><input type="number" name="days" min="7" max="90" value="{{ days }}" style="width:90px"> days without using the app</span>
+      <span class="small muted">Office users: 48 hours.</span></label>
+    <label class="check" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="gross" value="1" {{ 'checked' if gross }}>
+      Drivers see the gross of a load <span class="small muted">(used when Settlements come to the app - nothing shows money yet)</span></label>
+  </div>
+  <div class="inline-form" style="margin-top:10px"><button class="btn primary" name="action" value="save">Save</button></div>
+</section>
+</form>
+
+{# v5.3.0 notifications to the drivers' phones #}
+<section class="card" id="push" style="margin-top:14px">
+  <div class="flex-between" style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+    <div><h3 style="margin:0">Notifications</h3>
+      <p class="small muted" style="margin:2px 0 0">Who gets notifications on his phone, and how each driver opens the app. iPhone: only from the Home Screen icon.</p></div>
+    <form method="post" action="/settings/driver-app/push/test-all"><button class="btn small" {{ 'disabled' if not push_rows | selectattr('state', 'equalto', 'on') | list }}>🔔 Send a test to everyone with notifications on</button></form>
+  </div>
+  <div class="table-scroll"><table class="push-tbl f48" style="margin-top:8px">
+    <thead><tr><th>Driver</th><th>Opens the app</th><th>Notifications</th><th>Phone</th><th>Last opened</th><th></th></tr></thead>
+    <tbody>
+    {% for r in push_rows %}
+    <tr>
+      <td><a href="/drivers/{{ r.driver_id }}#app"><strong>{{ r.name }}</strong></a></td>
+      <td>{% if r.app_mode == 'home' %}<span class="tag s-done">Home Screen app</span>{% elif r.app_mode == 'browser' %}<span class="tag warn">Browser{{ ' (Safari)' if r.app_platform == 'iPhone' }}</span>{% else %}<span class="muted small">not opened yet</span>{% endif %}</td>
+      <td>{% if r.state == 'on' %}<span class="tag s-done">On ✓</span> <span class="small muted">{{ r.kinds_on }} of {{ r.kinds_all }} kinds</span>
+          {% elif r.state == 'blocked' %}<span class="tag bad">Blocked</span> <span class="small muted">said "Don't allow" - he turns it on in the phone's Settings</span>
+          {% elif r.state == 'cant' %}<span class="tag warn">Can't yet</span> <span class="small muted">needs the Home Screen app</span>
+          {% elif r.state == 'unsupported' %}<span class="tag">Not possible</span> <span class="small muted">phone too old / browser</span>
+          {% else %}<span class="tag">Off</span>{% if r.push_remind %} <span class="small muted">reminder waiting</span>{% endif %}{% endif %}
+          {% if r.app_off_at %} <span class="tag">app access off</span>{% endif %}</td>
+      <td>{{ r.app_platform or '—' }}</td>
+      <td class="small">{{ r.app_seen_at | dt('%a %m/%d %I:%M %p') if r.app_seen_at else '—' }}</td>
+      <td class="r">{% if r.state == 'on' %}<form method="post" action="/settings/driver-app/push/{{ r.driver_id }}/test" class="inline"><button class="btn small">Send test</button></form>
+          {% elif r.state in ('off', 'cant') %}<form method="post" action="/settings/driver-app/push/{{ r.driver_id }}/remind" class="inline"><button class="btn small" title="Shows him the 'turn on notifications' card (or the Home Screen steps) the next time he opens the app">Remind him</button></form>
+          {% elif r.state == 'blocked' %}<details class="row-menu"><summary class="btn small">How to fix</summary><div class="row-menu-pop" style="max-width:300px;padding:10px;font-size:13px">
+            <strong>iPhone:</strong> Settings → Notifications → Freight → Allow Notifications.<br><strong>Android:</strong> hold the app icon → App info → Notifications → on. Then open the app → ⚙ → Turn on notifications.</div></details>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">No driver has the app yet - send an invite from a driver's page.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+
+  <form method="post" action="/settings/driver-app/push" style="margin-top:14px">
+    <strong>What sends a notification</strong> <span class="small muted">(for the whole company - each driver can still turn kinds off for himself)</span>
+    <div class="push-kinds">
+      <label><input type="checkbox" name="k_new" value="1" {{ 'checked' if push_set.kinds.new }}> New load - when he can see it in the app ({{ 'when you send it' if sees == 'sent' else 'when he is assigned' }})</label>
+      <label><input type="checkbox" name="k_changed" value="1" {{ 'checked' if push_set.kinds.changed }}> Load changed after that (pickup / drop time, address)</label>
+      <label><input type="checkbox" name="k_bol_missing" value="1" {{ 'checked' if push_set.kinds.bol_missing }}> BOL missing -
+        <input type="number" name="bol_hours" min="1" max="48" value="{{ push_set.bol_hours }}" style="width:64px"> h after the load is delivered</label>
+      <label><input type="checkbox" name="k_retake" value="1" {{ 'checked' if push_set.kinds.retake }}> BOL needs a retake (you rejected it - the reason goes with it)</label>
+      <label><input type="checkbox" name="quiet" value="1" {{ 'checked' if push_set.quiet }}> Quiet hours - none between
+        <input type="time" name="quiet_from" value="{{ push_set.quiet_from }}" style="width:135px"> and <input type="time" name="quiet_to" value="{{ push_set.quiet_to }}" style="width:135px">
+        <span class="small muted">(new loads still go; the rest waits until the morning)</span></label>
+    </div>
+    <button class="btn primary">Save</button>
+  </form>
+</section>
+{% endblock %}

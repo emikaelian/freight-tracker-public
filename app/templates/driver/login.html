@@ -1,0 +1,35 @@
+{% extends "driver/_base.html" %}
+{% set plain = true %}
+{% block title %}Sign in · Freight{% endblock %}
+{% block main %}
+<section class="dapp-card dapp-auth">
+  <div class="auth-brand"><span class="logo" aria-hidden="true">FT</span><h1>Freight Tracker</h1></div>
+  {% if msg %}<div class="flash warn" role="status">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+  {% if step == 'code' %}
+  <h2 class="dapp-h0">Check your email</h2>
+  <p>If <strong>{{ email }}</strong> has the driver app, a 6-digit code is on its way. It works for 10 minutes.</p>
+  <form method="post" action="/d/login/code" class="auth-form">
+    <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required autofocus></label>
+    <button class="dapp-btn dapp-wide dapp-primary" type="submit">Sign in</button>
+  </form>
+  <a class="dapp-small" href="/d/login">Start over</a>
+  {% else %}
+  <h2 class="dapp-h0">Driver app</h2>
+  <button type="button" class="dapp-btn dapp-wide dapp-primary" data-passkey-login>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M9 9v1M15 9v1M12 9v4h-1M9.5 15.5a3.5 3.5 0 0 0 5 0"/></svg>
+    Sign in with Face ID</button>
+  <p class="auth-err" data-passkey-error hidden></p>
+  <details class="dapp-alt" {{ 'open' if step == 'email' }}>
+    <summary>No Face ID? Sign in with email</summary>
+    <form method="post" action="/d/login/email" class="auth-form">
+      <label>Your email <input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none"
+             spellcheck="false" value="{{ email or '' }}" required></label>
+      <button class="dapp-btn dapp-wide" type="submit">Email me a code</button>
+    </form>
+  </details>
+  <p class="dapp-sub">New phone or locked out? Ask dispatch to send you a new invite.</p>
+  <a class="dapp-small" href="/login">Office sign-in</a>
+  {% endif %}
+</section>
+{% endblock %}

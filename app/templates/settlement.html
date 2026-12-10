@@ -1,0 +1,480 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kpis %}
+{% from "_money48.html" import fuel_days, adjust with context %}
+{% block title %}Settlements · Freight Tracker{% endblock %}
+{% block here %}Settlements · week {{ week.no }}{% if sh %} · {{ sh.driver.name }}{% endif %}{% endblock %}
+{% block main_attrs %} data-soft="/settlements /settlements/totals"{% endblock %}
+{% block content %}
+{% macro share_form(x, dp) -%}{# v5.3.19: what the driver gets of a detention / layover… #}
+<form method="post" action="/settlements/extras/{{ x.extra_id }}/share" class="rp-fields x-share">
+  <input type="hidden" name="next" value="{{ url() }}#revenue">
+  <span class="small"><strong>Driver gets</strong></span>
+  <label class="day-pill"><input type="radio" name="mode" value="all" {{ 'checked' if not x.take_pct and x.driver_amt is none }}><span>All of it</span></label>
+  <label class="day-pill"><input type="radio" name="mode" value="pct" {{ 'checked' if x.take_pct and x.driver_amt is none }}><span>Minus dispatch % ({{ '%g' | format(dp) }}%)</span></label>
+  <label class="day-pill"><input type="radio" name="mode" value="typed" {{ 'checked' if x.driver_amt is not none }}><span>Amount</span></label>
+  <input name="amount" inputmode="decimal" value="{{ x.driver_amt if x.driver_amt is not none else '' }}" placeholder="{{ x.amount }}" aria-label="Driver gets" class="w-amt">
+  <button class="btn small primary">Save</button>
+</form>
+{%- endmacro %}
+{% macro row_panel(r, cols) -%}{# v4.6.13: opens under the load's line from ⋮ #}
+<tr class="row-panel no-print" id="rp-{{ r.load_id }}" hidden><td colspan="{{ cols }}">
+  <div data-part="edit">
+    <div class="rp-head"><strong>Edit {{ r.bill }}</strong><span class="small muted">changes only what's paid on this check · the rate con stays as it is · empty = automatic</span>
+      {% if r.edited %}<form method="post" action="/loads/{{ r.load_id }}/pay-edit" class="inline rp-reset"><input type="hidden" name="reset" value="1"><input type="hidden" name="next" value="{{ url() }}#revenue"><button class="linkish">Reset to the rate con numbers</button></form>{% endif %}</div>
+    <form method="post" action="/loads/{{ r.load_id }}/pay-edit" class="rp-fields">
+      <input type="hidden" name="next" value="{{ url() }}#revenue">
+      <label>Amount<input name="amount" inputmode="decimal" value="{{ r.amount if r.pay_amount_set else '' }}" placeholder="{{ r.rc_amount }}"><small>rate con {{ r.rc_amount | money }}</small></label>
+      <label>Dispatch %<input name="pct" inputmode="decimal" value="{{ '%g' | format(r.pct) if r.pay_pct_set else '' }}" placeholder="{{ '%g' | format(sh.dispatch_pct) }}" class="w-pct"><small>= {{ r.fee | money }}</small></label>
+      {% if trl %}<label>Trailer %<input name="tpct" inputmode="decimal" value="{{ '%g' | format(r.tpct) if r.pay_tpct_set else '' }}" placeholder="{{ '%g' | format(sh.trailer_pct) }}" class="w-pct"><small>= {{ r.tfee | money }}</small></label>{% endif %}
+      <label>Driver pay<input name="driver_pay" inputmode="decimal" value="{{ r.driver if r.pay_driver_set else '' }}" placeholder="{{ r.driver }}"><small>{{ 'typed' if r.pay_driver_set else 'automatic · type to override' }}</small></label>
+      <label class="grow">Note (why it changed)<input name="note" maxlength="200" value="{{ r.edit_note or '' }}" placeholder="e.g. broker short-paid $100"><small>&nbsp;</small></label>
+      <button class="btn small primary">Save</button>
+      <button type="button" class="btn small" data-panel="rp-{{ r.load_id }}" data-show="edit">Cancel</button>
+    </form>
+    <div class="rp-extras">
+      <div class="rp-sub">EXTRAS ON THIS LOAD</div>
+      {% set xs = sh.rev | selectattr('extra_of', 'equalto', r.load_id) | list %}
+      {% for x in xs %}<div class="rp-x"><span>{{ x.kind }}{% if x.pickup %} {{ x.pickup | d('%m/%d') }}{% endif %} · {{ x.amount | money }}{% if x.note %} · {{ x.note }}{% endif %} · driver gets {{ x.driver | money }}</span>
+        <form method="post" action="/load-extras/{{ x.extra_id }}/delete" class="inline"><input type="hidden" name="next" value="{{ url() }}#revenue"><button class="btn small" aria-label="Remove">✕</button></form></div>
+        {{ share_form(x, sh.dispatch_pct) }}
+      {% else %}<p class="small muted" style="margin:0 0 6px">None yet — a layover, detention, TONU… stays with this load and shows under it.</p>{% endfor %}
+      <form method="post" action="/loads/{{ r.load_id }}/extras" class="rp-fields">
+        <input type="hidden" name="next" value="{{ url() }}#revenue">
+        <label>What<select name="kind">{% for k in extra_kinds %}<option>{{ k }}</option>{% endfor %}</select></label>
+        <label>Date<input type="date" name="day"></label>
+        <label>Amount<input name="amount" inputmode="decimal" required placeholder="150.00"></label>
+        <label class="grow">Note<input name="note" maxlength="200" placeholder="waited at receiver…"></label>
+        <label class="rp-check"><input type="checkbox" name="take_pct" value="1"> take dispatch % from it</label>
+        <button class="btn small rp-add">+ Add</button>
+      </form>
+    </div>
+  </div>
+  <div data-part="outside" hidden>{# v5.3.5 ⋮ → Mark paid outside the app #}
+    <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/bulk" class="rp-fields">
+      <input type="hidden" name="ids" value="{{ r.load_id }}">
+      <strong class="rp-mv-t">Mark {{ r.bill }} paid outside the app</strong>
+      <label>Paid on<input type="date" name="day" value="{{ today.isoformat() }}"></label>
+      <label>How<select name="method" data-native><option>Zelle</option><option>Cash</option><option>Check</option><option>ACH</option><option>Other</option></select></label>
+      <label class="grow">Note<input name="note" maxlength="200" placeholder="optional"></label>
+      <button class="btn small primary" name="action" value="outside">Mark paid</button>
+      <button type="button" class="btn small" data-panel="rp-{{ r.load_id }}" data-show="outside">Cancel</button>
+    </form>
+    <p class="small muted" style="margin:6px 0 0">It goes off this check and every other one (not in Totals / YTD). Put back under the check or on the load page.</p>
+  </div>
+  <div data-part="move" hidden>
+    <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/move" class="rp-fields">
+      <input type="hidden" name="load_id" value="{{ r.load_id }}">
+      <strong class="rp-mv-t">Move {{ r.bill }} to another check</strong>
+      <label class="day-pill"><input type="radio" name="to" value="prev"><span>◀ Earlier · week of {{ week.prev | d('%m/%d') }} (pay up front)</span></label>
+      <label class="day-pill"><input type="radio" name="to" value="next" checked><span>Next · week of {{ week.next | d('%m/%d') }} ▶</span></label>
+      {% if r.up_front or r.moved %}<label class="day-pill"><input type="radio" name="to" value="back"><span>Back to its own week</span></label>{% endif %}
+      <label class="grow">Note<input name="note" placeholder="driver asked…" maxlength="200"></label>
+      <button class="btn small primary">Move</button>
+      <button type="button" class="btn small" data-panel="rp-{{ r.load_id }}" data-show="move">Cancel</button>
+    </form>
+  </div>
+</td></tr>
+{%- endmacro %}
+{# v4.8 board BD: the new look. Only this check's week; fuel days open inline; ＋ adds a deduction or a bonus. #}
+<div class="page-head ph48 no-print">
+  <div><h1>Settlements</h1>
+    <p class="ph-sub">{{ week.label }} · {{ week.pay_label }} · BOLs by Tue 2:00 PM</p></div>
+  <div class="head-right">
+    <nav class="seg"><a class="on" href="{{ this_url }}">One week</a><a href="/settlements/totals{{ '?driver=%s' % drv if drv else '' }}">Totals</a></nav>
+    <a class="small" href="{{ this_url }}">this pay week</a>
+    <span class="wk-nav"><a href="{{ prev_url }}" aria-label="Previous week">‹</a><span class="wk-l">week {{ week.start.isocalendar()[1] }}</span><a href="{{ next_url }}" aria-label="Next week">›</a></span>
+  </div>
+</div>
+{{ kpis(cards) }}
+
+<div class="s48 settle-grid money-only">
+  <aside class="card s48-list settle-list no-print">
+    <span class="cap">Drivers · week {{ week.start.isocalendar()[1] }}</span>
+    {# v5.3.5: tick drivers' open checks → 📨 Send & pay / ✓ Mark paid them all #}
+    {% set can_tick = lst | selectattr('status', 'in', ['ready', 'nofuel']) | list %}
+    <form method="post" action="/settlements/checks/bulk" id="drv-bulk" hidden><input type="hidden" name="week" value="{{ week.start.isoformat() }}"></form>
+    <div class="drv-scroll">{# v5.3.6: the names scroll inside the column; the bar + week total stay at its bottom #}
+    {% if can_tick %}<label class="drv-all"><input type="checkbox" class="dsel-all"> Tick all open checks</label>{% endif %}
+    {% for x in lst %}
+      <div class="drv-line">
+      {% if x.driver.id in sending %}<span class="dsel-sp" title="Being sent right now">⏳</span>{% elif x.status in ('ready', 'nofuel') %}<input type="checkbox" class="dsel" name="drivers" value="{{ x.driver.id }}" form="drv-bulk"
+        aria-label="Tick {{ x.driver.name }}'s check" data-check="{{ x.check }}" data-nofuel="{{ 1 if x.status == 'nofuel' else 0 }}"
+        data-wait="{{ x.waiting }}" data-reach="{{ 1 if x.reach else 0 }}">{% else %}<span class="dsel-sp"></span>{% endif %}
+      <a class="s48-drv settle-drv {{ 'on' if drv == x.driver.id }} {{ x.status }}" href="{{ url(driver=x.driver.id) }}">
+        <span><strong>{{ x.driver.name }}</strong>
+          <small>{% if x.status == 'empty' %}no loads{% else %}{{ x.loads }} load{{ 's' if x.loads != 1 }} · {{ x.check | money }}{% endif %}</small>
+          {% if x.waiting %}<small class="wait-bol">⏰ {{ x.waiting }} waiting for BOL</small>{% endif %}</span>
+        {% if x.driver.id in sending %}<span class="tag blue">Sending…</span>{% elif x.status == 'paid' %}<span class="tag s-done">Paid</span>{% elif x.sent %}<span class="tag blue">Sent</span>{% elif x.status == 'nofuel' %}<span class="tag warn" title="No fuel lines yet">No fuel</span>{% elif x.status == 'ready' %}<span class="tag">Ready</span>{% endif %}
+      </a>
+      </div>
+    {% endfor %}
+    </div>
+    {% if can_tick %}
+    <div class="fact-bar drv-bar" data-drv-bar hidden>
+      <span class="db-sum"><strong><span data-drv-n>0</span> check<span data-drv-s>s</span></strong> · <span data-drv-sum>$0.00</span></span>
+      <button type="button" class="fb-x" data-drv-clear aria-label="Clear">✕</button>
+      <button form="drv-bulk" name="action" value="send" class="fb-btn main" data-drv-go="send">📨 Send &amp; pay <span data-drv-n>0</span></button>
+      <button form="drv-bulk" name="action" value="paid" class="fb-btn" data-drv-go="paid">✓ Mark paid <span data-drv-n>0</span></button>
+    </div>
+    {% endif %}
+    <div class="s48-sum settle-sum">Week total: <strong>{{ total | money }}</strong> in checks · {{ n_paid }} of {{ n_all }} paid</div>
+    {% if last_send %}{# v5.4.2: the last background send of this week's checks #}
+    <div class="settle-last small{{ ' bad-text' if last_send.bad or last_send.state == 'stopped' }}" data-last-send="{{ last_send.state }}">
+      {% if last_send.state == 'running' %}📨 {{ last_send.title }} - {{ last_send.done }} of {{ last_send.total }} done…
+      {% else %}Last send: {{ last_send.ok }} of {{ last_send.total }} sent{% if last_send.who %} · {{ last_send.who }}{% endif %} · {{ last_send.started_at | dt('%a %m/%d %I:%M %p') }}
+        {% if last_send.state == 'stopped' %} · <strong>stopped (the app restarted) - check the ones not marked paid</strong>{% endif %}
+        {% for x in last_send.bad %}<div>✗ {{ x.name }}: {{ x.text }}</div>{% endfor %}{% endif %}
+    </div>{% endif %}
+  </aside>
+
+  {% if sh %}
+  {% set t = sh.t %}{% set locked = not sh.live %}
+  <section class="card s48-sheet settle-sheet">
+    <div class="sheet-head">
+      <div>
+        <h2>{{ sh.driver.name }}{% if sh.driver.short_code %} <span class="muted">/ {{ sh.driver.short_code }}</span>{% endif %}</h2>
+        <div class="small muted">{% if sh.unit %}unit {{ sh.unit }} · {% endif %}dispatch {{ '%g' | format(sh.dispatch_pct) }}%{% if sh.trailer_pct %} · trailer {{ '%g' | format(sh.trailer_pct) }}%{% endif %} (of the gross)
+          <a class="no-print" href="/drivers/{{ sh.driver.id }}#pay">change</a>{% if sh.s and sh.s.made_on %} · check made {{ sh.s.made_on | d('%m/%d') }}{% endif %}</div>
+      </div>
+      <div class="sheet-btns no-print">
+        <a class="btn small" href="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}.xlsx">Excel</a>
+        <a class="btn small" href="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}.pdf" target="_blank" rel="noopener">Print / PDF</a>
+        {# v5.3.1: Send to driver & mark paid in one; a paid check: Send again / Undo paid (then the next send is CORRECTED) #}
+        {% set empty = not sh.rev and not sh.fuel and not sh.ded %}
+        {% set S = sh.s or {} %}
+        {% set again = S.sent_at and S.reopened_at and S.reopened_at > S.sent_at %}
+        {% if sh.driver.id in sending %}{# v5.4.2: being sent in the background - no second click #}
+          <span class="btn small chk-b1" aria-disabled="true">⏳ Sending…</span>
+          <span class="btn small chk-b2" aria-disabled="true" title="It's being sent in the background - you'll get a notice">please wait</span>
+        {% elif locked %}
+          {# v5.3.4: each button keeps its size whatever it says (Send & pay / Send / Send again / Resend & pay · Mark paid / ✓ Paid) #}
+          <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/send" class="inline"
+                onsubmit='return confirm({{ ("Send this paid check to " ~ sh.driver.name ~ (" again (the same PDF)?" if S.sent_at else " (the PDF as it was paid)?")) | tojson }})'>
+            <button class="btn small chk-b1" title="Sends him this paid check's PDF (Telegram / email)">📨 {{ 'Send again' if S.sent_at else 'Send' }}</button></form>
+          <span class="btn small chk-b2 chk-paid" title="Paid {{ t.check | money }} · {{ sh.s.paid_at | dt('%a %m/%d %I:%M %p') }}">✓ Paid</span>
+          <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/paid" class="inline"
+                {% if S.sent_at %}onsubmit='return confirm({{ (sh.driver.name ~ " already got this sheet (" ~ (S.sent_at | dt("%a %m/%d %I:%M %p")) ~ "). Undo paid to change it? When you send it again it goes as CORRECTED.") | tojson }})'{% endif %}>
+            <input type="hidden" name="on" value="0"><button class="btn small">↩ Undo paid</button></form>
+        {% else %}
+          {% set warn = (" BOLs can still come in for this week until Tue " ~ (week.pay | d('%m/%d')) ~ " 2:00 PM (late ones go on the next check).") if sh.before_deadline else "" %}
+          <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/send" class="inline"
+                onsubmit='return confirm({{ ("Send " ~ ("the CORRECTED settlement" if again else "the settlement") ~ " to " ~ sh.driver.name ~ " and mark the check paid · " ~ (t.check | money) ~ "?" ~ warn) | tojson }})'>
+            <button class="btn small primary chk-b1" {{ 'disabled' if empty }}
+              title="Sends him this sheet (Telegram / email) and marks the check paid · {{ t.check | money }}. Nothing sent = not marked paid.">📨 {{ 'Resend & pay' if again else 'Send & pay' }}</button></form>
+          <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/paid" class="inline">
+            <input type="hidden" name="on" value="1"><button class="btn small chk-b2" {{ 'disabled' if empty }} title="Marks the check paid without sending it · {{ t.check | money }}">✓ Mark paid</button></form>
+        {% endif %}
+      </div>
+    </div>
+    {% if locked %}<p class="flash ok small no-print" style="margin:8px 0 0">✓ Paid {{ t.check | money }} · {{ sh.s.paid_at | dt('%a %m/%d %I:%M %p') }} ·
+      {% if (sh.s or {}).sent_at %}sent {{ sh.s.sent_at | dt('%a %m/%d %I:%M %p') }} by {{ sh.s.sent_via }}{% else %}not sent to him{% endif %}. You see exactly what was paid - Undo paid to change it.</p>
+    {% elif again %}<p class="small muted no-print" style="margin:6px 0 0">Reopened after it was sent: 📨 Resend &amp; pay sends it as <strong>CORRECTED</strong>.</p>{% endif %}
+    {% set log = (sh.s or {}).send_log or [] %}
+    {% if log %}<p class="small muted no-print send-hist" style="margin:6px 0 0">{% for e in log %}{{ ' → ' if not loop.first }}{{ '<strong>Corrected</strong>' | safe if e.corrected else 'Sent' }} {{ e.when or (e.at[:16] | replace('T', ' ')) }} · {{ e.via }} · ${{ '{:,.2f}'.format(e.check | float) }}{% endfor %}
+      {% if not locked and (sh.s.reopened_at and sh.s.sent_at and sh.s.reopened_at > sh.s.sent_at) %} · <strong>reopened</strong> - the next send goes as CORRECTED{% endif %}</p>{% endif %}
+
+    {% set due = sh.waiting | selectattr('natural_week', 'equalto', week.start) | list %}
+    {% if sh.live and sh.before_deadline and due %}
+    <p class="flash warn no-print settle-due">⏰ <strong>{{ due | length }} load{{ 's' if due | length != 1 }} still waiting for {{ 'its' if due | length == 1 else 'their' }} BOL</strong> —
+      {% for w in due[:3] %}{{ w.pu_day | d('%a %m/%d') }} {{ w.pu_place or '' }} → {{ w.dr_place or '' }}{{ ' · ' if not loop.last }}{% endfor %}.
+      Not in by <strong>Tue {{ week.pay | d('%m/%d') }} 2:00 PM</strong> → next week's check. <a href="/bols?tab=waiting">Ask the driver</a></p>
+    {% endif %}
+
+    {# ------------------------------------------------------------------ revenues (loads + their extras) #}
+    <div class="sec-head" id="revenue" style="margin-top:14px"><h3 class="sheet-h" style="margin:0">Revenues</h3>
+    {% if not locked %}{# v4.8.1: ＋ = one of his loads from another week, or a load that isn't in the app #}
+    <details class="plus-menu no-print"><summary class="plus-btn" aria-label="Add a load to this check" title="Add a load to this check">＋</summary>
+      <div class="plus-pop wide" data-kind-form>
+        <strong>Add a load to {{ sh.driver.name.split(' ')[0] }}'s check</strong>
+        <div class="pp-kind">
+          <label><input type="radio" name="kind" value="his" checked> One of his loads ({{ (sh.waiting | length) + (sh.add_rows | length) }})</label>
+          <label><input type="radio" name="kind" value="manual"> A load not in the app</label>
+        </div>
+        <div data-for-kind="his" class="pp-list">
+          <span class="small muted">his loads not on a paid check · an earlier one = late, a later one = paid up front · no BOL needed</span>
+          {% for a in sh.waiting + sh.add_rows %}
+          <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/move" class="pp-load">
+            <input type="hidden" name="load_id" value="{{ a.id }}"><input type="hidden" name="to" value="this">
+            <span class="mono">{{ a.bill_number or ('#' ~ a.id) }}</span>
+            <span>{{ a.pu_place or '' }} → {{ a.dr_place or '' }}<small>{% if a.week %}week {{ a.week.isocalendar()[1] }} · {% endif %}{{ {'booked': 'not picked up yet', 'loaded': 'on the road', 'delivered': 'delivered'}.get(a.status, a.status) }}</small></span>
+            <span class="nowrap">{{ a.pu_day | d('%a %m/%d') if a.pu_day }}</span>
+            <strong class="r nowrap">{{ a.amount | money }}</strong>
+            <input name="note" placeholder="why (optional)" maxlength="200" aria-label="Why">
+            <button class="btn small primary">Add</button>
+          </form>
+          {% else %}<p class="small muted" style="margin:4px 0">No other unpaid loads of his — use "A load not in the app".</p>{% endfor %}
+        </div>
+        <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/manual-load" data-for-kind="manual" hidden class="pp-manual">
+          <input type="hidden" name="next" value="{{ url() }}#revenue">
+          <span class="small muted">For a load the app doesn't have (no rate con came in). It goes on this check only — not in Loads, Today or Factoring.</span>
+          <div class="pp-row"><label>Load #<input name="bill" required maxlength="40" disabled></label><label>Broker<input name="broker" maxlength="60" disabled></label></div>
+          <div class="pp-row"><label class="w-date">Pick-up date<input type="date" name="pu_day" disabled></label><label>Pick-up city<input name="pu_place" placeholder="Denver, CO" maxlength="60" disabled></label></div>
+          <div class="pp-row"><label class="w-date">Drop date<input type="date" name="dr_day" disabled></label><label>Drop city<input name="dr_place" placeholder="Salina, KS" maxlength="60" disabled></label></div>
+          <div class="pp-row"><label>Amount (gross)<input name="amount" inputmode="decimal" required placeholder="0.00" disabled></label>
+            <label>Dispatch %<input name="pct" inputmode="decimal" placeholder="{{ '%g' | format(sh.dispatch_pct) }}" disabled><small class="muted">empty = his %</small></label>
+            <label>Driver pay<input name="driver_pay" inputmode="decimal" placeholder="automatic" disabled><small class="muted">type to override</small></label></div>
+          <label>Note <span class="muted">(shows when you point at the load #)</span><input name="note" maxlength="200" disabled></label>
+          <div class="pp-acts"><button class="btn small primary">Add to the check</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+        </form>
+      </div></details>
+    {% endif %}</div>
+    {% set trl = sh.trailer_pct or t.trailer %}{% set cols = (10 if trl else 8) + (0 if locked else 1) %}
+    {# v5.3.4: click a column name to sort (again = the other way), drag ⋮⋮ = My order (v5.3.5: no tick boxes on the loads) #}
+    {% set rsort = sh.rev_sort or 'pickup' %}{% set rkey = rsort.split(':')[0] %}
+    {% set rdesc = rsort.endswith(':desc') or (rsort in ('amount', 'driver')) %}
+    {% if not locked %}<form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/sort" id="rev-sortf" hidden></form>
+    {% if rkey == 'mine' %}<p class="fact-mine small no-print" style="margin:4px 0">My order · <button form="rev-sortf" name="col" value="pickup" class="link-btn btn small">back to sorting by Pick-up</button></p>{% endif %}{% endif %}
+    {% set bonuses = sh.rev | selectattr('line_id') | rejectattr('manual') | list %}
+    <div class="table-scroll">
+    <table class="sheet-table rev-table">
+      {% macro rth(col, label, cls='') -%}
+        {%- if locked -%}<th class="{{ cls }}">{{ label }}</th>{%- else -%}{%- set on = rkey == col -%}
+        <th class="fsort {{ cls }} {{ 'on' if on }}" {% if on %}aria-sort="{{ 'descending' if rdesc else 'ascending' }}"{% endif %}><button form="rev-sortf" name="col" value="{{ col }}"
+          title="{{ ('Sorted by ' ~ label ~ ' - click for the other way') if on else ('Sort by ' ~ label) }}">{{ label }}<span class="ar no-print" aria-hidden="true">{{ ('▼' if rdesc else '▲') if on else '↕' }}</span></button></th>{%- endif -%}
+      {%- endmacro %}
+      <thead><tr>{% if not locked %}<th class="fgrip-c no-print"></th>{% endif %}{{ rth('load', 'Load #') }}{{ rth('pickup', 'Pick-up') }}{{ rth('delivery', 'Drop') }}{{ rth('amount', 'Amount', 'r') }}<th class="r">%</th><th class="r">Dispatch</th>{% if trl %}<th class="r">Trailer %</th><th class="r">Trailer</th>{% endif %}{{ rth('driver', 'Driver pay', 'r') }}<th class="no-print"></th></tr></thead>
+      <tbody>
+      {% for r in sh.rev if not r.line_id or r.manual %}
+        {% if r.manual %}{# v4.8.1: a load that isn't in the app #}
+        <tr class="rev-row" data-key="m{{ r.line_id }}">
+          {% if not locked %}<td class="fgrip-c no-print"><span class="fgrip" title="Drag to put it where you want (My order)" aria-hidden="true">⋮⋮</span></td>{% endif %}
+          <td class="nowrap"><span class="mono" title="{{ r.note }}">{{ r.bill }}</span> <span class="row-tag nastc-tag" title="{{ r.note or 'typed on this check' }}">not in the app</span></td>
+          <td class="nowrap">{{ r.pickup | d('%m/%d') if r.pickup else '' }}</td><td class="nowrap">{{ r.delivery | d('%m/%d') if r.delivery else '' }}</td>
+          <td class="r nowrap">{{ r.amount | money }}</td><td class="r muted">{{ '%g' | format(r.pct) }}%</td><td class="r nowrap">{{ r.fee | money }}</td>
+          {% if trl %}<td></td><td></td>{% endif %}
+          <td class="r nowrap"><strong>{{ r.driver | money }}</strong></td>
+          <td class="no-print r">{% if not locked %}<details class="row-menu"><summary class="dots" aria-label="Edit or remove">⋮</summary><div class="row-menu-pop">
+            <button type="button" data-panel="ml-{{ r.line_id }}" data-show="edit">✏️ Edit</button>
+            <form method="post" action="/settlement-lines/{{ r.line_id }}/delete"><input type="hidden" name="driver_id" value="{{ sh.driver.id }}"><input type="hidden" name="week" value="{{ week.start.isoformat() }}"><input type="hidden" name="next" value="{{ url() }}#revenue"><button class="bad-text">✕ Remove from the check</button></form>
+          </div></details>{% endif %}</td>
+        </tr>
+        {% if not locked %}
+        <tr class="row-panel no-print" id="ml-{{ r.line_id }}" hidden><td colspan="{{ cols }}"><div data-part="edit">
+          <form method="post" action="/settlement-lines/{{ r.line_id }}/load-edit" class="rp-fields">
+            <input type="hidden" name="next" value="{{ url() }}#revenue">
+            <label>Load #<input name="bill" value="{{ r.bill }}" maxlength="40"></label>
+            <label>Broker<input name="broker" value="{{ r.broker }}" maxlength="60"></label>
+            <label>Pick-up<input type="date" name="pu_day" value="{{ r.pickup.isoformat() if r.pickup else '' }}"></label>
+            <label>City<input name="pu_place" value="{{ r.pu_place }}" maxlength="60"></label>
+            <label>Drop<input type="date" name="dr_day" value="{{ r.delivery.isoformat() if r.delivery else '' }}"></label>
+            <label>City<input name="dr_place" value="{{ r.dr_place }}" maxlength="60"></label>
+            <label>Amount<input name="amount" inputmode="decimal" value="{{ r.amount }}"></label>
+            <label>Dispatch %<input name="pct" inputmode="decimal" value="{{ '%g' | format(r.pct) if r.pct_set else '' }}" placeholder="{{ '%g' | format(sh.dispatch_pct) }}" class="w-pct"></label>
+            <label>Driver pay<input name="driver_pay" inputmode="decimal" value="{{ r.driver if r.driver_set else '' }}" placeholder="automatic"></label>
+            <label class="grow">Note<input name="note" value="{{ r.note }}" maxlength="200"></label>
+            <button class="btn small primary">Save</button>
+            <button type="button" class="btn small" data-panel="ml-{{ r.line_id }}" data-show="edit">Cancel</button>
+          </form></div></td></tr>
+        {% endif %}
+        {% elif r.late %}{# v5.3.19: detention… added after its load's check was paid - on this check by itself #}
+        <tr class="rev-row late-row" data-key="x{{ r.extra_id }}" data-amount="{{ r.driver }}">
+          {% if not locked %}<td class="fgrip-c no-print"><span class="fgrip" title="Drag to put it where you want (My order)" aria-hidden="true">⋮⋮</span></td>{% endif %}
+          <td class="nowrap"><a class="mono" href="/loads/{{ r.of_load }}">{{ r.bill }}</a> <strong>{{ r.kind }}</strong>
+            <span class="row-tag late-tag" title="{{ r.note or 'added after the load was paid' }}">{{ ('load of ' ~ (r.pickup | d('%m/%d'))) if r.pickup else 'after paid' }}</span></td>
+          <td class="nowrap"></td><td class="nowrap"></td>
+          <td class="r nowrap">{{ r.amount | money }}</td><td class="r muted">{{ '%g' | format(r.pct) }}%</td><td class="r nowrap">{{ r.fee | money }}</td>
+          {% if trl %}<td></td><td></td>{% endif %}
+          <td class="r nowrap"><strong>{{ r.driver | money }}</strong></td>
+          <td class="no-print r">{% if not locked %}<details class="row-menu"><summary class="dots" aria-label="What he gets, move, remove">⋮</summary><div class="row-menu-pop">
+            <button type="button" data-panel="lx-{{ r.extra_id }}" data-show="share">💵 What the driver gets…</button>
+            <button type="button" data-panel="lx-{{ r.extra_id }}" data-show="move">↔️ Move to another check…</button>
+            <form method="post" action="/load-extras/{{ r.extra_id }}/delete" onsubmit='return confirm({{ ("Remove " ~ r.bill ~ " " ~ r.kind ~ "? It won't be paid on any check and leaves Factoring.") | tojson }})'><input type="hidden" name="next" value="{{ url() }}#revenue"><button class="bad-text">✕ Remove…</button></form>
+            <hr><a href="/loads/{{ r.of_load }}">Open the load</a>
+          </div></details>{% endif %}</td>
+        </tr>
+        {% if not locked %}
+        <tr class="row-panel no-print" id="lx-{{ r.extra_id }}" hidden><td colspan="{{ cols }}">
+          <div data-part="share">{{ share_form(r, sh.dispatch_pct) }}</div>
+          <div data-part="move" hidden>
+            <form method="post" action="/settlements/extras/{{ r.extra_id }}/move" class="rp-fields">
+              <input type="hidden" name="next" value="{{ url() }}#revenue">
+              <strong class="rp-mv-t">Move {{ r.bill }} {{ r.kind }} to</strong>
+              <label>Week<select name="to">{% for o in week_opts %}<option value="{{ o.value }}" data-sub="{{ o.sub }}" {{ 'selected' if o.on }}>{{ o.label }}</option>{% endfor %}</select></label>
+              <button class="btn small primary">Move</button>
+              <button type="button" class="btn small" data-panel="lx-{{ r.extra_id }}" data-show="move">Cancel</button>
+            </form></div>
+        </td></tr>
+        {% endif %}
+        {% elif r.extra_of %}
+        <tr class="xrow">
+          {% if not locked %}<td class="no-print"></td>{% endif %}
+          <td colspan="3">↳ {{ r.kind }}{% if r.pickup %} {{ r.pickup | d('%m/%d') }}{% endif %}{% if r.note %} · {{ r.note }}{% endif %} <span class="small muted">({{ ('driver gets ' ~ (r.driver | money)) if r.driver_amt is not none else ('dispatch % taken' if r.take_pct else 'driver gets 100%') }})</span></td>
+          <td class="r nowrap">{{ r.amount | money }}</td><td class="r muted">{{ '%g' | format(r.pct) }}%</td><td class="r nowrap">{{ r.fee | money }}</td>
+          {% if trl %}<td></td><td></td>{% endif %}
+          <td class="r nowrap"><strong>+{{ r.driver | money }}</strong></td><td class="no-print"></td>
+        </tr>
+        {% set nx = loop.nextitem %}
+        {% if not locked and not (nx and nx.extra_of == r.extra_of) %}{{ row_panel(sh.rev | selectattr('load_id', 'equalto', r.extra_of) | first, cols) }}{% endif %}
+        {% else %}
+        <tr class="rev-row {{ 'edited' if r.edited }}" data-key="l{{ r.load_id }}" data-amount="{{ r.driver }}">
+          {% if not locked %}<td class="fgrip-c no-print"><span class="fgrip" title="Drag to put it where you want (My order)" aria-hidden="true">⋮⋮</span></td>{% endif %}
+          <td class="nowrap"><a class="mono" href="/loads/{{ r.load_id }}" title="{% if r.bol_at %}BOL in {{ r.bol_at | dt('%a %m/%d %I:%M %p') }}{% if r.bol_legacy %} (delivered before BOLs were in the app){% endif %}{% else %}no BOL yet{% endif %}{% if r.pay_note %} · {{ r.pay_note }}{% endif %}">{{ r.bill }}</a>
+            {% if r.tag %}<span class="why up row-tag" title="{{ r.pay_note or r.why }}">{{ r.tag }}</span>{% endif %}
+            {% if r.edited %}<span class="row-tag edited-tag" title="{{ r.edit_note or 'numbers changed by hand' }}">edited</span>{% endif %}</td>
+          <td class="nowrap">{{ r.pickup | d('%m/%d') if r.pickup else '' }}</td>
+          <td class="nowrap">{{ r.delivery | d('%m/%d') if r.delivery else '' }}</td>
+          <td class="r nowrap">{{ r.amount | money }}</td>
+          <td class="r muted">{{ '%g' | format(r.pct) }}%</td>
+          <td class="r nowrap">{{ r.fee | money }}</td>
+          {% if trl %}<td class="r muted">{{ '%g' | format(r.tpct) }}%</td><td class="r nowrap">{{ r.tfee | money }}</td>{% endif %}
+          <td class="r nowrap"><strong>{{ r.driver | money }}</strong></td>
+          <td class="no-print r">{% if not locked %}<details class="row-menu"><summary class="dots" aria-label="Move, edit, add a layover">⋮</summary>
+            <div class="row-menu-pop">
+              <button type="button" data-panel="rp-{{ r.load_id }}" data-show="edit">✏️ Edit numbers</button>
+              <button type="button" data-panel="rp-{{ r.load_id }}" data-show="edit" data-focus="extra">➕ Add layover / detention…</button>
+              <button type="button" data-panel="rp-{{ r.load_id }}" data-show="move">↔️ Move to another check…</button>
+              <button type="button" data-panel="rp-{{ r.load_id }}" data-show="outside">✅ Mark paid outside the app…</button>
+              <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/bulk"
+                    onsubmit='return confirm({{ ("Remove " ~ r.bill ~ " from settlements? It will not be on this check or any other. The load stays in Loads, Factoring and BOLs - Put back brings it back.") | tojson }})'>
+                <input type="hidden" name="ids" value="{{ r.load_id }}"><button name="action" value="remove" class="bad-text">🗑 Remove from settlements…</button></form>
+              <hr><a href="/loads/{{ r.load_id }}">Open the load</a>
+            </div></details>{% else %}<a class="small" href="/loads/{{ r.load_id }}">open</a>{% endif %}</td>
+        </tr>
+        {% set nx = loop.nextitem %}
+        {% if not locked and not (nx and nx.extra_of == r.load_id) %}{{ row_panel(r, cols) }}{% endif %}
+        {% endif %}
+      {% else %}
+        <tr><td colspan="{{ cols }}" class="muted">No loads on this check yet{% if not locked %} — loads picked up Mon–Sun show up here once their BOL is in; or Pay up front / + Add a load below{% endif %}.</td></tr>
+      {% endfor %}
+      </tbody>
+      <tfoot><tr>{% if not locked %}<td class="no-print"></td>{% endif %}<td colspan="3">Total revenues{% if bonuses %} <span class="small muted">(with the bonus{{ 'es' if bonuses | length > 1 }} below)</span>{% endif %}</td><td class="r nowrap">{{ t.gross | money }}</td><td></td><td class="r nowrap">{{ t.dispatch | money }}</td>{% if trl %}<td></td><td class="r nowrap">{{ t.trailer | money }}</td>{% endif %}<td class="r nowrap">{{ t.driver_rev | money }}</td><td class="no-print"></td></tr></tfoot>
+    </table>
+    </div>
+    {% for e in sh.earlier %}
+    <p class="paid-earlier no-print">Already paid up front on the <a href="{{ url(week=e.week.isoformat()) }}">{{ e.week | d('%m/%d') }}–{{ e.week_end | d('%m/%d') }} check</a>:
+      <span class="mono">{{ e.bill_number or ('#' ~ e.id) }}</span> · {{ e.amount | money }} — not paid again here</p>
+    {% endfor %}
+    {% if not locked %}{# v4.6.12: picked up this week without a BOL (yet), and the driver's other loads #}
+    <div class="not-on-check no-print" id="waiting">
+      <div class="noc-head"><strong>Not on this check</strong>
+        <span class="small">{{ 'picked up this week, BOL not in → goes to the next check by itself' if sh.waiting else 'nothing waiting for a BOL' }}</span>
+        <button type="button" class="btn small" data-reveal="add-load">+ Add a load to this check</button></div>
+      {% for w in sh.waiting %}
+      <div class="noc-row">
+        <a class="mono" href="/loads/{{ w.id }}">{{ w.bill_number or ('#' ~ w.id) }}</a>
+        <span>{{ w.pu_place or '' }} → {{ w.dr_place or '' }}</span>
+        <span class="nowrap">{{ w.pu_day | d('%a %m/%d') }}{% if w.natural_week < week.start %} <span class="small muted">(week {{ w.natural_week.isocalendar()[1] }})</span>{% endif %}</span>
+        <span class="small warn-text">{{ {'booked': 'not picked up yet', 'loaded': 'on the road', 'delivered': 'delivered · BOL not in'}.get(w.status, w.status) }}</span>
+        <span class="r nowrap"><strong>{{ w.amount | money }}</strong></span>
+        <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/move" class="inline-form">
+          <input type="hidden" name="load_id" value="{{ w.id }}"><input type="hidden" name="to" value="this">
+          <input name="note" placeholder="why (optional)" maxlength="200" style="width:150px" aria-label="Why">
+          <button class="btn small primary" title="Pay it on this check now - no BOL needed">Pay up front</button></form>
+      </div>
+      {% endfor %}
+      <div class="add-load" id="add-load" hidden>
+        <strong>Add one of {{ sh.driver.name.split(' ')[0] }}'s loads to this check</strong>
+        <span class="small muted">his loads from other weeks that aren't on a paid check — an earlier one = late, a later one = up front</span>
+        {% for a in sh.add_rows %}
+        <div class="noc-row">
+          <a class="mono" href="/loads/{{ a.id }}">{{ a.bill_number or ('#' ~ a.id) }}</a>
+          <span>{{ a.pu_place or '' }} → {{ a.dr_place or '' }}</span>
+          <span class="nowrap">{{ a.pu_day | d('%a %m/%d') if a.pu_day }}</span>
+          <span class="small muted">{% if a.week %}on week {{ a.week.isocalendar()[1] }} ({{ a.week | d('%m/%d') }}){% else %}{{ a.status }}{% endif %}</span>
+          <span class="r nowrap"><strong>{{ a.amount | money }}</strong></span>
+          <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/move" class="inline-form">
+            <input type="hidden" name="load_id" value="{{ a.id }}"><input type="hidden" name="to" value="this">
+            <input name="note" placeholder="why (optional)" maxlength="200" style="width:150px" aria-label="Why">
+            <button class="btn small primary">Add</button></form>
+        </div>
+        {% else %}<p class="small muted" style="margin:6px 0 0">No other unpaid loads of his in the last weeks.</p>{% endfor %}
+      </div>
+      {% if sh.off %}
+      <div class="noc-off small">Kept off the checks:
+        {% for o in sh.off %}<form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/put-back" class="inline">
+          <input type="hidden" name="load_id" value="{{ o.id }}">
+          <a class="mono" href="/loads/{{ o.id }}">{{ o.bill_number or ('#' ~ o.id) }}</a>
+          <span class="muted">{% if o.paid_outside_on %}paid outside {{ o.paid_outside_on | d('%m/%d') }}{{ (' ' ~ o.paid_outside_how) if o.paid_outside_how }}{% else %}removed{% endif %} · {{ o.amount | money }}</span>
+          <button class="linkish">Put back</button></form>{{ ' · ' if not loop.last }}{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {# ------------------------------------------------------------------ fuel: one line, opens to the days #}
+    <h3 class="sheet-h" id="fuel">Fuel</h3>
+        {{ fuel_days(sh, week, url(fuel=1) ~ '#fuel', open=request.query_params.get('fuel')) }}
+
+    <div style="margin-top:20px">{{ adjust(sh, week, url() ~ '#adjust', deductions, today=today) }}</div>
+
+    {# v4.8.1: escrow in and out on this check #}
+    <div class="sec-head" id="escrow" style="margin-top:20px"><h3 class="sheet-h" style="margin:0">Escrow</h3>
+      {% if not locked %}
+      <details class="plus-menu no-print"><summary class="plus-btn" aria-label="Escrow on this check" title="Put into escrow / take from escrow">＋</summary>
+        <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/escrow-line" class="plus-pop">
+          <input type="hidden" name="next" value="{{ url() }}#escrow">
+          <div class="pp-kind">
+            <label><input type="radio" name="direction" value="in" checked> Put into escrow</label>
+            <label><input type="radio" name="direction" value="out"> Take from escrow</label>
+          </div>
+          <label>Amount<input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+          <label>Note<input name="note" maxlength="80" placeholder="e.g. he asked to save more"></label>
+          <span class="small muted">Put into = − from this check · Take from = + on this check (paid with it). He has {{ sh.esc_have | money }} saved.</span>
+          <div class="pp-acts"><button class="btn small primary">Add to the check</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+        </form></details>
+      {% endif %}</div>
+    <div class="dlist48">
+      <div class="dl-row">
+        <div class="dl-t"><span class="cap">Escrow · weekly</span><span>{% if sh.s and sh.s.escrow is not none %}changed for this week (usually {{ sh.driver.escrow_week | money }}){% else %}taken from each check{% endif %}</span></div>
+        <span class="dl-a {{ 'minus' if t.escrow_week }}">{{ ('−' ~ (t.escrow_week | money)) if t.escrow_week else '$0.00' }}</span>
+        {% if not locked %}<details class="row-menu"><summary class="dots" aria-label="Change this week">⋮</summary><div class="row-menu-pop">
+          <button type="button" data-reveal="esc-week">✏️ Change for this week</button></div></details>{% endif %}
+      </div>
+      {% if not locked %}<div class="row-panel48 no-print" id="esc-week" hidden>
+        <form method="post" action="/settlements/{{ sh.driver.id }}/{{ week.start.isoformat() }}/escrow" class="rp-fields">
+          <label>This week<input name="escrow" inputmode="decimal" value="{{ sh.s.escrow if sh.s and sh.s.escrow is not none else '' }}" placeholder="{{ sh.driver.escrow_week }}"></label>
+          <span class="small muted">empty = his usual {{ sh.driver.escrow_week | money }}</span>
+          <button class="btn small primary">Save</button><button type="button" class="btn small" data-reveal="esc-week">Cancel</button>
+        </form></div>{% endif %}
+      {% for x in sh.esc %}
+      <div class="dl-row">
+        <div class="dl-t"><span class="cap">{{ 'Escrow · put in' if (x.label or 'in') == 'in' else 'Escrow · paid out on this check' }}</span><span>{{ x.reason or '' }}{% if x.day %}{{ ' · ' if x.reason }}{{ x.day | d('%m/%d') }}{% endif %}</span></div>
+        <span class="dl-a {{ 'minus' if (x.label or 'in') == 'in' else 'plus' }}">{{ '−' if (x.label or 'in') == 'in' else '+' }}{{ x.amount | money }}</span>
+        {% if not locked and x.id %}<details class="row-menu"><summary class="dots" aria-label="Remove">⋮</summary><div class="row-menu-pop">
+          <form method="post" action="/settlement-lines/{{ x.id }}/delete"><input type="hidden" name="driver_id" value="{{ sh.driver.id }}"><input type="hidden" name="week" value="{{ week.start.isoformat() }}"><input type="hidden" name="next" value="{{ url() }}#escrow"><button class="bad-text">✕ Remove</button></form>
+        </div></details>{% endif %}
+      </div>
+      {% endfor %}
+      {% for m in sh.esc_sent %}
+      <div class="dl-row">
+        <div class="dl-t"><span class="cap">Escrow sent to him {{ m.day | d('%m/%d') }}{% if m.how %} · {{ m.how }}{% endif %}</span><span>already paid — shown for his records, not added to this check{% if m.note %} · {{ m.note }}{% endif %}</span></div>
+        <span class="dl-a muted">{{ m.amount | money }}</span>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="sheet-totals" id="totals">
+      <span>Driver revenues</span><span class="r">{{ t.driver_rev | money }}</span>
+      <span>− Fuel + DEF{% if t.fees %} + fees{% endif %}</span><span class="r">{{ t.fuel_def | money }}</span>
+      <span>− Deductions</span><span class="r">{{ t.deductions | money }}</span>
+      <span class="strong">Total after all deductions</span><span class="r strong">{{ t.after_deductions | money }}</span>
+      <span>+ Dead head adjustment</span><span class="r">{{ t.dead_head | money }}</span>
+      <span>− Cash advance</span><span class="r">{{ t.cash_adv | money }}</span>
+      <span class="strong">Total net pay before escrow</span><span class="r strong">{{ t.before_escrow | money }}</span>
+      <span>Escrow on this check{% if t.escrow_in or t.escrow_out %} <small class="muted">(weekly{% if t.escrow_in %} + put in{% endif %}{% if t.escrow_out %} − paid out{% endif %})</small>{% endif %}</span>
+      <span class="r">{{ '−' if t.escrow > 0 else ('+' if t.escrow < 0 else '') }}{{ (t.escrow | abs) | money }}</span>
+      {% if sh.esc_total is not none %}<span class="muted small">Escrow saved in total, after this check <small>(YTD on the sheet)</small></span><span class="r muted small">{{ sh.esc_total | money }}</span>{% endif %}
+      <span class="check">Total check paid</span><span class="r check">{{ t.check | money }}</span>
+    </div>
+
+    <details class="ytd no-print">
+      <summary>Year to date {{ sh.ytd.year }} · {{ sh.ytd.weeks }} paid check{{ 's' if sh.ytd.weeks != 1 }} · {{ sh.ytd.check | money }}</summary>
+      <div class="kv">
+        <span>Gross</span><span>{{ sh.ytd.gross | money }}</span>
+        <span>Dispatch</span><span>{{ sh.ytd.dispatch | money }}</span>
+        {% if sh.ytd.trailer %}<span>Trailer</span><span>{{ sh.ytd.trailer | money }}</span>{% endif %}
+        <span>Fuel + DEF</span><span>{{ (sh.ytd.fuel + sh.ytd.def) | money }}</span>
+        <span>Deductions</span><span>{{ sh.ytd.deductions | money }}</span>
+        <span>Escrow</span><span>{{ sh.ytd.escrow | money }}</span>
+        <span>Checks</span><strong>{{ sh.ytd.check | money }}</strong>
+      </div>
+      {% if sh.ytd.rows %}<table class="tight small"><thead><tr><th>Week</th><th class="r">Gross</th><th class="r">Check</th></tr></thead><tbody>
+        {% for y in sh.ytd.rows %}<tr><td><a href="{{ url(week=y.week.isoformat()) }}">{{ y.week | d('%m/%d') }}</a></td><td class="r">{{ y.gross | money }}</td><td class="r">{{ y.check | money }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    </details>
+  </section>
+  {% else %}
+  <section class="card"><p class="muted">No drivers.</p></section>
+  {% endif %}
+</div>
+<p class="phone-note card" style="padding:16px">Settlements are easier on a computer — open this page there to edit a check.</p>
+{% endblock %}

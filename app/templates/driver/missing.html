@@ -1,0 +1,15 @@
+{% extends "driver/_base.html" %}
+{% block title %}Not found · Freight{% endblock %}
+{% block heading %}{{ 'Rate con' if what == 'rate con' else 'Not found' }}{% endblock %}
+{% block main %}
+<section class="dapp-card dapp-empty">
+  {% if what == 'rate con' %}
+  <strong>{{ "The rate con can't be opened right now." if later else 'There is no rate con on this load yet.' }}</strong>
+  <span>{{ 'Try again in a minute, or ask dispatch to send it.' if later else 'Ask dispatch to send it.' }}</span>
+  {% else %}
+  <strong>This load isn't in your app.</strong>
+  <span>It may have been given to another driver. Ask dispatch if you think it's yours.</span>
+  {% endif %}
+  <a class="dapp-btn" href="/d/loads{{ q }}">My loads</a>
+</section>
+{% endblock %}

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ b.name }} · Brokers · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/brokers/{{ b.id }}"{% endblock %}
+{% block content %}
+{# v5.4.0 (owner, 11/24): one broker - MC #, DOT, address, OTR's broker check, Find MC (FMCSA), every load with them #}
+<div class="page-head ph48">
+  <div><h1>{{ b.name }}</h1>
+    <p class="ph-sub">{% if b.mc %}MC {{ b.mc }}{% else %}<span class="warn-text">no MC # yet</span>{% endif %}{% if b.dot %} · DOT {{ b.dot }}{% endif %}
+      {% if b.legal_name and b.legal_name|upper != b.name|upper %} · {{ b.legal_name }}{% endif %}
+      · {{ st.n }} load{{ 's' if st.n != 1 }} · {{ st.total | money }}{% if st.first %} · {{ st.first | d('%m/%d/%Y') }} – {{ st.last | d('%m/%d/%Y') }}{% endif %}</p></div>
+  <div class="head-right"><a class="btn small" href="/brokers">← Brokers</a></div>
+</div>
+
+<div class="cards2">
+  <form class="card form" method="post" action="/brokers/{{ b.id }}">
+    <h3>Broker</h3>
+    <div class="otr-grid two">
+      <label>MC #<input name="mc" value="{{ b.mc or '' }}" inputmode="numeric" maxlength="10"></label>
+      <label>DOT #<input name="dot" value="{{ b.dot or '' }}" inputmode="numeric" maxlength="10"></label>
+      <label class="span2">Address<input name="address" value="{{ b.address or '' }}"></label>
+      <label>Phone<input name="phone" value="{{ b.phone or '' }}" inputmode="tel"></label>
+      <label class="span2">Notes<textarea name="notes" rows="2" maxlength="1000">{{ b.notes or '' }}</textarea></label>
+    </div>
+    <div class="otr-act"><button class="btn primary">Save</button>
+      <span class="small muted">Used on every load from this broker (Send to OTR fills the MC in).</span></div>
+  </form>
+
+  <section class="card">
+    <h3>OTR broker check</h3>
+    {% if b.otr_status %}
+      <p><span class="tag {{ {'approved': 's-done', 'call': 'warn', 'not': 'bad'}.get(b.otr_status, '') }}">{{ words.get(b.otr_status, b.otr_status) }}</span>
+        <span class="small muted">{{ b.otr_checked_at | dt('%a %m/%d %I:%M %p') if b.otr_checked_at }}</span></p>
+      {% if b.otr_message %}<p class="small">OTR: {{ b.otr_message }}</p>{% endif %}
+      {% if b.otr_status == 'call' %}{# v5.4.5 (owner 11/30): one phone call covers all this broker's loads #}
+      <div class="otr-call {{ 'ok' if call_ok }}" id="otr-call">
+        {% if call_ok %}
+        <div><strong>✓ OK by phone</strong> <span class="small muted">· {{ call_ok_text }} · counts for all loads until OTR's answer changes</span></div>
+        {% if can('loads', 'edit') %}<form method="post" action="/brokers/{{ b.id }}/otr-ok/undo" class="inline"><button class="btn small">Undo</button></form>{% endif %}
+        {% else %}
+        <div><span class="small muted">Call OTR about this broker. If they say it's fine, mark it once - it counts for all this broker's loads until OTR's answer changes.</span></div>
+        {% if can('loads', 'edit') %}
+        <form method="post" action="/brokers/{{ b.id }}/otr-ok" class="rp-fields">
+          <label class="grow">Who you talked to / what they said <span class="muted">(optional)</span>
+            <input name="note" maxlength="300" placeholder="Maria at OTR, approved up to $2,500"></label>
+          <button class="btn small primary">✓ Called OTR — OK to send</button>
+        </form>{% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+    {% else %}<p class="small muted">Not checked yet.</p>{% endif %}
+    <form method="post" action="/brokers/{{ b.id }}/check"><button class="btn small" {{ 'disabled' if not (b.mc and otr_on) }}>Check with OTR now</button>
+      {% if not otr_on %}<span class="small muted">OTR isn't set up (Settings → Connections).</span>{% elif not b.mc %}<span class="small muted">Needs the MC #.</span>{% endif %}</form>
+
+    <h3 style="margin-top:18px">🔎 Find the MC # (FMCSA)</h3>
+    <form method="get" action="/brokers/{{ b.id }}" class="inline-form">
+      <label class="grow">Broker name<input name="q" value="{{ q }}"></label>
+      <button class="btn small">Search</button>
+    </form>
+    {% if not fmcsa_on %}<p class="small muted">Add the free FMCSA webKey in <a href="/settings#conn-fmcsa">Settings → Connections</a> to search here.</p>{% endif %}
+    {% if searched %}<div class="otr-find">{% with rows=found, err=find_err, broker=b, load_id=none %}{% include "_fmcsa_results.html" %}{% endwith %}</div>{% endif %}
+  </section>
+</div>
+
+<section class="card table-wrap fl-table" style="padding:0">
+  <div style="padding:14px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 style="margin:0">Loads with {{ b.name }}</h3>
+    <input type="search" class="fl-q" data-row-filter="#br-loads" placeholder="Search load #, driver, city…" aria-label="Search loads" style="margin-left:auto;max-width:300px"></div>
+  <table id="br-loads">
+    <thead><tr><th>Load #</th><th>Driver</th><th>Pick-up</th><th class="fl-ph-off">Lane</th><th class="r">Amount</th><th class="fl-ph-off">Status</th></tr></thead>
+    <tbody>
+    {% for l in loads %}
+      <tr data-q="{{ [l.bill_number, l.customer_ref, l.driver, l.pu, l.dr] | select | join(' ') | lower }}">
+        <td class="mono"><a href="/loads/{{ l.id }}">{{ l.bill_number or ('#' ~ l.id) }}</a></td>
+        <td>{{ l.driver }}</td>
+        <td class="nowrap">{{ l.pickup_date | d('%a %m/%d/%Y') if l.pickup_date else '—' }}</td>
+        <td class="small fl-ph-off">{{ (l.pu or '') | title }} → {{ (l.dr or '') | title }}</td>
+        <td class="r nowrap">{{ l.total_usd | money }}</td>
+        <td class="fl-ph-off">{{ l.status | capitalize }}{% if l.otr_invoice_id %} <span class="tag otr-tag">OTR ✓</span>{% elif l.factored_at %} <span class="tag s-done">Uploaded</span>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No loads with this broker.</td></tr>
+    {% endfor %}
+      <tr class="fl-none" hidden><td colspan="6" class="muted">No load matches the search.</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endblock %}

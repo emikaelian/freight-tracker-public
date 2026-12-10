@@ -1,0 +1,758 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag, status_button, maps_route_url, combo, combo_options, drive_tag, kpis, otr_tag %}
+{% block title %}Load {{ load.bill_number or ('#' ~ load.id) }} · Freight Tracker{% endblock %}
+{% block head %}{% if points or load.route_geometry %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
+{% block here %}Load {{ load.bill_number or ('#' ~ load.id) }}{% endblock %}
+{% block backlink %}<a class="back-link" data-back href="{{ next }}" hidden>← Back</a>{% endblock %}
+{% block main_attrs %} data-soft="{{ path }}"{% endblock %}
+{% block content %}
+{{ combo_options('drivers', pick_drivers) }}{{ combo_options('trailers', trailer_opts) }}
+{# v4.8 board BA: back link, the load # with its status, route + broker, number cards #}
+{% set pus = stops | selectattr('kind', 'equalto', 'pickup') | list %}{% set drs = stops | selectattr('kind', 'equalto', 'drop') | list %}
+<div class="page-head ph48 load-head">
+  <div>
+    <h1 class="mono-h">{{ load.bill_number or ('#' ~ load.id) }} {{ status_tag(load.status, load.driver_id) }}{% if drs | length > 1 %} <span class="tag">{{ drs | length }} drops</span>{% endif %}
+      {% if load.preloaded_trailer_id %}<span class="tag warn">Preloaded · {{ load.preloaded_trailer_number }}</span>{% endif %}
+      {% for r in load.review_reasons %}{% if not r.startswith('Check times: ') and not r.startswith('OTR: ') %}<span class="tag warn">{{ r }}</span>{% endif %}{% endfor %}{% if times %}<a class="tag warn" href="#times">Check times</a>{% endif %}{% if load.edited %}<span class="tag">edited by hand</span>{% endif %}</h1>
+    <p class="ph-sub">{% for st in stops %}{{ (st.city or st.location_name or '?') | title }}{{ (', ' ~ st.state) if st.state }}{{ ' → ' if not loop.last }}{% endfor %}
+      {% if load.broker_name %} · <a href="/brokers/open?name={{ load.broker_name | urlencode }}" title="The broker's page: MC #, all loads with them"><strong>{{ load.broker_name }}</strong></a> {{ otr_tag(otr_t, on=otr_on | default(False)) }}{% endif %}{% if load.customer_ref %} · Ref # {{ load.customer_ref }}{% endif %}
+      · {% if load.driver_id %}<a href="/drivers/{{ load.driver_id }}">{{ load.driver }}</a>{% else %}<span class="warn-text">no driver</span>{% endif %}
+      · truck {{ load.truck_number or '—' }} · trailer {{ load.trailer_number or '—' }}</p>
+  </div>
+  <div class="head-acts">
+    {% if load.driver_id and not legs and load.status != 'old' %}
+    <form method="post" action="/loads/{{ load.id }}/status" class="steps head-steps" role="group" aria-label="Status">
+      <input type="hidden" name="next" value="{{ here }}">
+      {% set order = ['booked', 'loaded', 'delivered'] %}{% set cur = order.index(load.status) if load.status in order else 0 %}
+      {% for k in order %}<button name="status" value="{{ k }}" class="step {{ k }} {{ 'on' if loop.index0 == cur }} {{ 'done' if loop.index0 < cur }}" aria-pressed="{{ 'true' if loop.index0 == cur else 'false' }}"
+        title="{{ 'Mark loaded' if k == 'loaded' else ('Mark delivered' if k == 'delivered' else 'Back to Booked') }}">{{ k | capitalize }}</button>{% endfor %}
+    </form>
+    {% endif %}
+    {% set current = files | rejectattr('superseded') | list %}
+    {% for fl in current %}<a class="btn small" href="{{ fl.web_link }}" target="_blank" rel="noopener" title="{{ fl.name }}">📄 RC{% if current|length > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+    {% if load.own_load %}{# v5.3.22: our own load - the app makes its documents from the load #}
+    <a class="btn small" href="/loads/{{ load.id }}/own/rc.pdf" target="_blank" rel="noopener" title="Our rate confirmation (made from this load)">📄 RC</a>
+    {% for d in own_drops %}<a class="btn small" href="/loads/{{ load.id }}/own/bol.pdf?stop={{ d.id }}" target="_blank" rel="noopener" title="Bill of lading for {{ d.label }} {{ d.location_name or '' }}">📄 BOL {{ d.label }}</a>{% endfor %}
+    <a class="btn small" href="/loads/{{ load.id }}/own/invoice.pdf" target="_blank" rel="noopener" title="Invoice to {{ load.cust_name or 'the customer' }}">📄 Invoice</a>
+    {% elif load.ratecon_file %}<a class="btn small" href="/loads/{{ load.id }}/ratecon" target="_blank" rel="noopener" title="{{ load.ratecon_name }} (kept in the app)">📄 RC{% if current %} (app){% endif %}</a>{% endif %}
+    {# v5.4.8 (owner 12/09): the BOL button opens the BOL itself: one file - a new tab, several - a short list, none - the BOLs box #}
+    {% set bol_cls = 'ok-outline' if bol.complete else ('warn-outline' if load.status in ('loaded', 'delivered') else '') %}
+    {% set bol_lbl %}BOL{% if bol.total > 1 %} {{ bol.accepted }}/{{ bol.total }}{% endif %}{{ ' ✓' if bol.complete }}{% endset %}
+    {% if can('bols') and bol.open_files | length == 1 %}
+    <a class="btn small {{ bol_cls }}" href="/bols/{{ bol.open_files[0].id }}/file" target="_blank" rel="noopener" title="Open the BOL{{ ' (not reviewed yet)' if bol.open_files[0].status != 'accepted' }}">{{ bol_lbl }}</a>
+    {% elif can('bols') and bol.open_files %}
+    <details class="more-menu bol-menu">
+      <summary class="btn small {{ bol_cls }}" title="Pick which BOL to open">{{ bol_lbl }} ▾</summary>
+      <div class="more-pop">
+        {% for f in bol.open_files %}<a href="/bols/{{ f.id }}/file" target="_blank" rel="noopener">{{ f.label }}<span class="small muted"> · {{ f.received_at | dt('%m/%d %I:%M %p') }}{{ ' · to review' if f.status != 'accepted' }}</span></a>
+        {% endfor %}
+      </div>
+    </details>
+    {% else %}
+    <a class="btn small {{ bol_cls }}" href="#bol">{{ bol_lbl }}</a>
+    {% endif %}
+    {% set gm = gmail_url(load.bill_number, load.customer_ref) %}{% if gm %}<a class="btn small" href="{{ gm }}" target="_blank" rel="noopener" title="Emails about {{ load.bill_number }} in Gmail">✉ Gmail</a>{% endif %}
+    {% set route_url = maps_route_url(stops) %}
+    <a class="btn small primary" href="/loads/{{ load.id }}/edit">✎ Edit</a>
+    <details class="more-menu">
+      <summary class="btn small" aria-label="More">⋯</summary>
+      <div class="more-pop">
+        {% if routing_on %}<form method="post" action="/loads/{{ load.id }}/route"><button>Recalculate route</button></form>{% endif %}
+        <a href="#charges" data-open="add-charge">Add a charge</a>
+        {% if route_url %}<a href="{{ route_url }}" target="_blank" rel="noopener">Route in Google Maps ↗</a>{% endif %}
+        {% if load.delivered_at or load.pay_week %}
+        <form method="post" action="/loads/{{ load.id }}/factored"><input type="hidden" name="on" value="{{ '0' if load.factored_at else '1' }}"><input type="hidden" name="next" value="/loads/{{ load.id }}">
+          <button>{{ 'Undo "uploaded to factoring"' if load.factored_at else 'Mark uploaded to factoring' }}</button></form>{% endif %}
+        {% if late_sug %}<hr><button type="button" data-reveal="afterpaid"><strong>＋ Extra after paid…</strong></button>{% endif %}
+        {% if combine %}<hr><button type="button" data-reveal="combine"><strong>🔀 Combine with another load…</strong></button>{% endif %}
+      </div>
+    </details>
+  </div>
+</div>
+{% if otr_t and otr_t.kind in ('call', 'callok') and not load.factored_at and not load.otr_invoice_id %}
+{# v5.4.4 (owner 11/30): OTR said Call Office - after the phone call, mark it OK. v5.4.5: for the broker (all its loads) #}
+<section class="card otr-call {{ 'ok' if otr_t.kind == 'callok' }}" id="otr-call">
+  {% if otr_t.kind == 'call' %}
+  <div><strong>⚠ OTR says Call Office for {{ load.broker_name }}</strong>
+    <span class="small muted">Call OTR before you haul it. If they say it's fine, mark it once - it counts for all this broker's loads until OTR's answer changes.</span></div>
+  {% if can('loads', 'edit') %}
+  <form method="post" action="/loads/{{ load.id }}/otr-ok" class="rp-fields">
+    <input type="hidden" name="next" value="{{ here }}">
+    <label class="grow">Who you talked to / what they said <span class="muted">(optional)</span>
+      <input name="note" maxlength="300" placeholder="Maria at OTR, approved up to $2,500"></label>
+    <button class="btn small primary">✓ Called OTR — OK to send</button>
+  </form>{% endif %}
+  {% else %}
+  <div><strong>✓ OTR: OK by phone</strong> <span class="small muted">· OTR said Call Office · {{ otr_ok_text }} ·
+    for all <a href="/brokers/open?name={{ load.broker_name | urlencode }}#otr-call">{{ load.broker_name }}</a> loads until OTR's answer changes</span></div>
+  {% if can('loads', 'edit') %}
+  <form method="post" action="/loads/{{ load.id }}/otr-ok/undo" class="inline"><input type="hidden" name="next" value="{{ here }}">
+    <button class="btn small">Undo</button></form>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% if late %}{# v5.3.19: money added after the load was paid / sent to factoring #}
+<section class="card late-card" id="late">
+  <strong>Added after it was {{ 'paid' if (late_sug and late_sug.paid) or (late | selectattr('pay_week') | list) else 'sent to factoring' }}</strong>
+  {% for x in late %}
+  <div class="late-line"><span><strong>{{ x.kind }} +{{ x.amount | money }}</strong>{% if x.note %} <span class="small muted">· {{ x.note }}</span>{% endif %}</span>
+    <span class="small">{% if x.factor %}{{ ('Factoring: sent ' ~ (x.factored_at | dt('%m/%d'))) if x.factored_at else 'Factoring: ready to send' }}{% endif %}
+      {% if x.pay_week %}{{ ' · ' if x.factor }}<a href="/settlements?week={{ x.pay_week.isoformat() }}&driver={{ load.driver_id }}">driver: the {{ x.pay_week | d('%m/%d') }} check</a>{% elif not x.factor %}driver: under the load on its check{% endif %}</span></div>
+  {% endfor %}
+</section>
+{% endif %}
+{% if late_sug %}{% set bill = load.bill_number or ('#' ~ load.id) %}
+<section class="card combine-card" id="afterpaid" hidden>
+  <form method="post" action="/loads/{{ load.id }}/after-paid" class="rp-fields">
+    <input type="hidden" name="next" value="/loads/{{ load.id }}">
+    <strong class="att-t">＋ Extra after paid · {{ bill }}</strong>
+    <label>What<select name="kind">{% for k in late_kinds %}<option {{ 'selected' if k == late_sug.kind }}>{{ k }}</option>{% endfor %}</select></label>
+    <label>Amount<input name="amount" inputmode="decimal" required value="{{ late_sug.amount if late_sug.amount else '' }}" placeholder="150.00"></label>
+    <label class="grow">Note<input name="note" maxlength="200" placeholder="revised rate con 11/06"></label>
+    {% if late_sug.factored %}<label class="rp-check"><input type="checkbox" name="factor" value="1" checked> send to factoring by itself</label>{% endif %}
+    <button class="btn small primary">Add</button>
+    <button type="button" class="btn small" data-reveal="afterpaid">Cancel</button>
+    <span class="small muted att-note">{% if late_sug.paid %}Its check (week of {{ late_sug.week | d('%m/%d') }}) is paid - this goes on the driver's next open check ({{ late_sug.to_week | d('%m/%d') }}), all of it to him (change it in Settlements ⋮).{% else %}It goes under the load on its check, all of it to the driver.{% endif %}
+      {% if late_sug.amount %} The rate con total is {{ late_sug.amount | money }} more than what the check paid.{% endif %}</span>
+  </form>
+</section>
+{% endif %}
+{% if combine %}{% set bill = load.bill_number or ('#' ~ load.id) %}
+{# v5.3.15 (owner): a row that was assigned by mistake - it's a document of another load (BOL PU…) or the same load (a newer RC) #}
+<section class="card combine-card" id="combine" hidden>
+  <form method="post" action="/loads/{{ load.id }}/attach" class="rp-fields attach-form" data-what-form>
+    <input type="hidden" name="page" value="1"><input type="hidden" name="next" value="/loads/{{ load.id }}">
+    <strong class="att-t combine-t">🔀 Combine {{ bill }} with another load</strong>
+    {% if combine.blocked %}
+    <p class="att-note flash warn" style="margin:0">Can't combine it: {{ combine.blocked }}</p>
+    <button type="button" class="btn small" data-reveal="combine">Close</button>
+    {% else %}
+    <div class="att-what"><span class="seg seg-radio">
+      <label><input type="radio" name="what" value="doc" checked> 📎 It's a document of another load (BOL PU, lumper…)</label>
+      <label><input type="radio" name="what" value="same"> 🔁 The same load — a newer rate con</label></span></div>
+    <label class="att-load">Load<select name="target" required>
+      <option value="">Pick the load…</option>
+      {% set ns = namespace(picked=false) %}
+      {% for a in combine.loads %}
+      <option value="{{ a.id }}" data-sub="{{ ('PU ' ~ (a.pickup_date | d('%a %m/%d'))) if a.pickup_date else 'no pickup date' }}{{ (' · ' ~ a.broker_name) if a.broker_name }}"
+        {% if a.same_bill %}data-tag="same load #" data-tone="blue"{% elif a.same_driver %}data-tag="same driver" data-tone="gray"{% endif %}
+        {% if a.same_bill and not ns.picked %}selected{% set ns.picked = true %}{% endif %}>{{ a.label }}</option>{% endfor %}
+    </select></label>
+    <label data-for-what="doc">What is it<select name="kind">{% for k, v in doc_kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == 'pu_bol' }}>{{ v }}</option>{% endfor %}</select></label>
+    <button class="btn small primary" data-for-what="doc"
+            onclick='return confirm({{ ("Combine " ~ bill ~ " into the other load? " ~ bill ~ " goes away; its PDF becomes a document of that load.") | tojson }})'>Combine</button>
+    <button class="btn small primary" data-for-what="same" hidden
+            onclick='return confirm({{ ("Merge " ~ bill ~ " into the other load? This PDF becomes its newest rate con - it sets the total and dates.") | tojson }})'>Merge</button>
+    <button type="button" class="btn small" data-reveal="combine">Cancel</button>
+    <span class="small muted att-note" data-for-what="doc">{{ bill }} goes away: its PDF goes to the other load's Documents (in Drive: to that driver's folder, named "&lt;load #&gt; BOL PU" or what you picked). Its BOLs, documents and chat move along. The other load's rate, dates and stops don't change.</span>
+    <span class="small muted att-note" data-for-what="same" hidden>Like a revised rate con: this PDF becomes the other load's newest rate con and sets its total and dates. BOLs, what was sent and statuses are kept.</span>
+    {% if combine.sent %}<span class="att-note combine-sent"><strong>It was sent to {{ combine.sent.name }} on {{ combine.sent.sent_at | dt('%a %m/%d') }}</strong> — he still has it in Telegram / email; tell him it was a mistake.</span>{% endif %}
+    {% endif %}
+  </form>
+</section>
+{% endif %}
+{% set k_rate = {'l': 'Rate', 'v': load.total_usd | money, 's': ((load.route_miles | miles) ~ ' mi · ' ~ (load.rate_per_mile | rpm) ~ '/mi') if load.route_miles else 'no miles yet'} %}
+{% set k_pu = {'l': 'Pick-up', 'v': (pus[0].stop_date | d('%a %m/%d')) if pus and pus[0].stop_date else '—', 's': ('loaded ' ~ load.loaded_at.astimezone(office_tz).strftime('%a %I:%M %p')) if load.loaded_at else ((pus[0].city or pus[0].location_name or '') | title if pus else '')} %}
+{% set k_dr = {'l': 'Delivery', 'v': (drs[-1].stop_date | d('%a %m/%d')) if drs and drs[-1].stop_date else '—', 's': ('delivered ' ~ load.delivered_at.astimezone(office_tz).strftime('%a %I:%M %p')) if load.delivered_at else ((drs[-1].city or drs[-1].location_name or '') | title if drs else '')} %}
+{% set k_bol = {'l': 'BOL', 'v': ('✓' if bol.complete else (bol.accepted ~ ' / ' ~ bol.total)), 's': ('factoring: uploaded ' ~ (load.factored_at | dt('%m/%d'))) if load.factored_at else ('ready to upload to factoring' if bol.complete else 'not in yet'), 'href': '#bol'} %}
+{% set off = pay and (pay.paid_outside_on or pay.pay_skip_at) %}
+{% set k_chk = {'l': "Driver's check", 'v': ('week ' ~ pay.week.isocalendar()[1]) if pay and pay.week else '—', 's': ('paid Wed ' ~ (pay.pay_day | d('%m/%d'))) if pay and pay.week else 'when its BOL is in', 'href': ('/settlements?week=' ~ pay.week.isoformat() ~ '&driver=' ~ load.driver_id) if pay and pay.week and load.driver_id else none} %}
+{% if off %}{% set k_chk = {'l': "Driver's check", 'v': 'Paid outside' if pay.paid_outside_on else 'Off', 's': 'not on any check', 'href': none} %}{% endif %}
+{{ kpis([k_rate, k_pu, k_dr, k_bol, k_chk] if load.driver_id and load.status != 'old' else [k_rate, k_pu, k_dr]) }}
+{% if times %}
+<section class="card times-check" id="times">
+  <h3>⏱ Check times <span class="small muted" style="font-weight:400">the times on this rate con don't add up</span></h3>
+  <ul class="times-issues">{% for x in times.issues %}<li>{{ x }}</li>{% endfor %}</ul>
+  <div class="times-rows">{% for r in times.rows %}
+    <div class="times-row">
+      <div class="tr-stop"><span class="badge {{ 'pickup' if r.label.startswith('P') else 'drop' }}">{{ r.label }}</span> {{ r.place }}</div>
+      <div class="tr-col"><span class="tr-h">Printed on the rate con</span><span class="mono">{{ r.printed }}</span></div>
+      <div class="tr-col"><span class="tr-h">Saved in the app</span><strong>{{ r.saved }}</strong>{% if r.kind %} <span class="tag">{{ r.kind }}</span>{% endif %}</div>
+    </div>{% endfor %}
+  </div>
+  {% if times.look %}<p class="small muted">{% if times.look.used %}A second read ({{ times.look.model }}) changed these times, but they still need a look.{% elif times.look.error %}The second read ({{ times.look.model }}) didn't work: {{ times.look.error }}{% else %}A second read ({{ times.look.model }}) found the same.{% endif %}</p>{% endif %}
+  <div class="actions">
+    <a class="btn small primary" href="/loads/{{ load.id }}/edit#stops">✎ Fix the times</a>
+    <form method="post" action="/loads/{{ load.id }}/times-ok" class="inline"><button class="btn small">✓ Times are right</button></form>
+    <span class="small muted">Open the 📄 RC above to compare.</span>
+  </div>
+</section>
+{% endif %}
+{% if load.status == 'old' %}<p class="small muted">Picked up before the board started{% if board_start %} ({{ board_start | d }}){% endif %}, so it's not on Today and needs no marking.</p>{% endif %}
+{% if off %}<form method="post" action="/loads/{{ load.id }}/pay-back" class="small muted inline-form" style="margin:0 0 8px">Driver's check:
+  {% if pay.paid_outside_on %}<span class="tag ok">Paid outside · {{ pay.paid_outside_on | d('%m/%d') }}{{ (' ' ~ pay.paid_outside_how) if pay.paid_outside_how }}</span> {{ pay.paid_outside_note or '' }}
+  {% else %}<span class="tag">Not on settlements</span>{% endif %}
+  <button class="linkish">Put back</button></form>
+{% elif pay and (pay.up_front or pay.moved) %}<p class="small muted">Driver's check: <span class="tag purple">{{ 'up front' if pay.up_front else 'moved' }}</span> {{ pay.pay_note or '' }}</p>{% endif %}
+
+{% if legs %}
+<section class="card split-card" style="margin-bottom:14px">
+  <div class="section-head">
+    <h3 style="margin:0">Split into 2 legs <span class="sub">· handoff at <strong>{{ legs[0].split_handoff }}</strong> on {{ legs[0].split_date | d('%a %m/%d') }}</span></h3>
+    <form method="post" action="/loads/{{ load.id }}/unsplit" class="inline"><input type="hidden" name="next" value="{{ here }}">
+      <button class="btn small">Undo split</button></form>
+  </div>
+  {% for g in legs %}
+  <div class="leg-line">
+    <span class="leg-tag">Leg {{ g.leg }} of 2</span>
+    <strong>{{ g.route_text }}</strong>
+    <span>{% if g.driver_id %}<a href="/drivers/{{ g.driver_id }}">{{ g.driver }}</a>{% else %}<span class="tag warn">No driver yet</span>{% endif %}</span>
+    {{ status_tag(g.status, 1) }}
+    <span style="flex:1"></span>
+    {% if g.leg == 1 %}
+    <form method="post" action="/loads/{{ load.id }}/split/empty" class="inline-form" style="gap:6px">
+      <input type="hidden" name="next" value="{{ here }}">
+      <span class="small">Empty trailer at {{ g.split_handoff }}</span>
+      {% if g.empty_editable %}
+      {{ combo('empty_trailer_id', 'trailers', 'Empty trailer at ' ~ g.split_handoff, 'Search trailer # or place…',
+               extras=[('later', 'Decide later', 'pick it when he drops the load'), ('none', 'No trailer swap', 'leaves without a trailer')],
+               value=('later' if g.empty_later else (g.sp_eid if g.sp_eid else 'none')),
+               current=(trailer_opts | selectattr('id', 'equalto', g.sp_eid) | first) if g.sp_eid else none) }}
+      <button class="btn small">Save</button>
+      {% else %}<strong>{{ g.empty_text }}</strong>{% endif %}
+    </form>
+    {% endif %}
+    {% if g.leg == 2 and g.status == 'booked' %}
+    <form method="post" action="/loads/{{ load.id }}/leg/2/assign" class="inline-form" style="gap:6px">
+      <input type="hidden" name="next" value="{{ here }}">
+      {{ combo('driver_id', 'drivers', 'Driver for leg 2', 'Search driver…', extras=[('', 'No driver yet', 'shows as Unassigned')],
+               value=(g.driver_id if g.driver_id else ''), current=(pick_drivers | selectattr('id', 'equalto', g.driver_id) | first) if g.driver_id else none) }}
+      <button class="btn small">Save</button>
+    </form>
+    {% endif %}
+    {% if g.driver_id %}
+    <form method="post" action="{{ g.status_url }}" class="steps" role="group" aria-label="Status of leg {{ g.leg }}">
+      <input type="hidden" name="next" value="{{ here }}">
+      {% set order = ['booked', 'loaded', 'delivered'] %}{% set cur = order.index(g.status) if g.status in order else 0 %}
+      {% for k in order %}<button name="status" value="{{ k }}" class="step {{ k }} {{ 'on' if loop.index0 == cur }} {{ 'done' if loop.index0 < cur }}" aria-pressed="{{ 'true' if loop.index0 == cur else 'false' }}">{{ k | capitalize }}</button>{% endfor %}
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <p class="small muted" style="margin:8px 0 0">Leg 1 Delivered = the trailer was dropped at {{ legs[0].split_handoff }}. Leg 2 Delivered = the load is delivered. The rate con, money and stops of the load don't change.</p>
+</section>
+{% endif %}
+
+<section class="card assign-lane" id="assign">
+  <div class="lane-part">
+    <span class="lane-h">Driver</span>
+    {% if load.driver_id %}
+      <div class="lane-now"><a href="/drivers/{{ load.driver_id }}"><strong>{{ load.driver }}</strong></a>
+        <span class="small muted">truck {{ load.truck_number or '—' }}</span>
+        {% if not legs %}<button type="button" class="linkish" data-reveal="reassign">Change</button>{% endif %}</div>
+    {% endif %}
+    <form method="post" action="/loads/{{ load.id }}/assign" class="inline-form lane-form" id="reassign" {{ 'hidden' if load.driver_id }}>
+      <input type="hidden" name="next" value="/loads/{{ load.id }}">
+      {{ combo('driver_id', 'drivers', 'Driver', 'Search driver…', required=True) }}
+      <button class="btn primary small">{{ 'Change driver' if load.driver_id else 'Assign' }}</button>
+    </form>
+    {% if not load.driver_id %}<span class="hint">{% if load.preloaded_trailer_id %}Trailer {{ load.preloaded_trailer_number }} becomes the driver's when you mark the load Loaded (picked up).{% else %}The PDF moves to the driver's folder and is renamed.{% endif %}</span>{% endif %}
+  </div>
+  <div class="lane-part">
+    <span class="lane-h">Trailer</span>
+    <div class="lane-now"><strong>{{ load.trailer_number or '—' }}</strong>
+      <span class="small muted">{% if load.preloaded_trailer_id %}preloaded{% elif load.trailer_id %}set on this load{% elif load.trailer_number %}the driver's trailer on the pickup date{% else %}no trailer{% endif %}</span></div>
+    <form method="post" action="/loads/{{ load.id }}/preload" class="inline-form lane-form">
+      <input type="hidden" name="next" value="/loads/{{ load.id }}">
+      {{ combo('trailer_id', 'trailers', 'Preloaded on trailer', 'Preloaded on trailer… (search # or place)', extras=[('', 'Not preloaded', '')],
+               value=(load.preloaded_trailer_id if load.preloaded_trailer_id else ''),
+               current=(trailer_opts | selectattr('id', 'equalto', load.preloaded_trailer_id) | first) if load.preloaded_trailer_id else none) }}
+      <button class="btn small">Save</button>
+    </form>
+    {% if swap %}
+      <form method="post" action="/loads/{{ load.id }}/hook-date" class="inline-form lane-form">
+        <span class="small">{{ load.driver.split(' ')[0] }} picked it up on</span>
+        <input type="date" name="hook_date" value="{{ swap.start.isoformat() }}" required aria-label="Pickup date" max="{{ today_iso }}">
+        <button class="btn small">Save date</button>
+      </form>
+      {% if swap.prev %}<span class="small muted">He left trailer {{ swap.prev }}{% if swap.place %} at {{ swap.place }}{% endif %}.</span>{% endif %}
+    {% elif load.preloaded_trailer_id %}
+      <span class="hint">Becomes the driver's trailer when you mark the load Loaded (picked up).</span>
+    {% endif %}
+  </div>
+</section>
+{% if load.trailer_clash and not load.trailer_swap %}{% set tc = load.trailer_clash %}{# v5.3.20 (owner): what holds the swap back + Give it anyway #}
+<div class="flash warn trailer-clash" id="trailer-clash">
+  <div><strong>Trailer {{ load.preloaded_trailer_number or 'preloaded' }} wasn't given to {{ load.driver }} from {{ tc.start[5:7] }}/{{ tc.start[8:10] }}</strong> - already set:</div>
+  <ul>{% for x in tc.lines %}<li>{{ x }}</li>{% endfor %}</ul>
+  <div class="tc-acts">
+    <form method="post" action="/loads/{{ load.id }}/trailer-anyway" class="inline"
+          onsubmit='return confirm({{ ("Give " ~ (load.preloaded_trailer_number or "the trailer") ~ " to " ~ load.driver ~ " from " ~ tc.start[5:7] ~ "/" ~ tc.start[8:10] ~ "? The " ~ (tc.lines | length) ~ " entr" ~ ("y" if tc.lines | length == 1 else "ies") ~ " above will be removed (setting the load back to Booked puts them back).") | tojson }})'>
+      <button class="btn small primary">Give {{ load.preloaded_trailer_number or 'it' }} to {{ load.driver }} from {{ tc.start[5:7] }}/{{ tc.start[8:10] }} anyway</button></form>
+    <a class="btn small" href="/drivers/{{ load.driver_id }}">Open {{ load.driver }}'s page</a>
+    <span class="small muted">"Anyway" removes {{ 'the entry' if tc.lines | length == 1 else 'the ' ~ (tc.lines | length) ~ ' entries' }} above. Setting the load back to Booked puts {{ 'it' if tc.lines | length == 1 else 'them' }} back.</span>
+  </div>
+</div>
+{% elif load.trailer_note %}<div class="flash warn">{{ load.trailer_note }}</div>{% endif %}
+
+<div class="bol-send-row">
+  <section class="card bol-card" id="bol">
+    <div class="section-title">
+      <strong>BOLs{% if bol.total > 1 %} · {{ bol.accepted }} of {{ bol.total }} stops{% endif %}</strong>
+      {% if bol.complete %}<span class="tag s-done">✓ all in</span>
+      {% elif load.bol_skip_at %}<span class="tag" title="{{ load.bol_skip_note or '' }}">No BOL needed · {{ load.bol_skip_at | dt('%m/%d') }}</span>
+        <form method="post" action="/loads/{{ load.id }}/bol-skip" class="inline"><input type="hidden" name="action" value="undo"><input type="hidden" name="next" value="/loads/{{ load.id }}#bol"><button class="btn tiny" title="Wait for its BOL again">Undo</button></form>
+      {% elif bol.total %}<span class="tag warn">{{ 'waiting for BOL' if load.status in ('loaded', 'delivered') else 'after delivery' }}</span>
+        {% if load.status in ('loaded', 'delivered') %}<form method="post" action="/loads/{{ load.id }}/bol-skip" class="inline"><input type="hidden" name="next" value="/loads/{{ load.id }}#bol"><button class="btn tiny" title="Stop waiting for a BOL on this load{{ ' (it becomes Delivered)' if load.status == 'loaded' }}">✕ No BOL needed</button></form>{% endif %}
+      {% endif %}
+    </div>
+    {% for x in bol.drops %}
+    <div class="bol-stop">
+      <span class="bol-stop-name">{% if bol.total > 1 %}<span class="badge drop">D{{ x.n }}</span> {% endif %}{{ x.label.split(' · ')[-1] }}</span>
+      <span class="bol-stop-files">
+      {% for b in x.bols %}
+        {% if b.source == 'manual' %}
+        <span class="bol-chip {{ b.status }} manual" title="{{ b.note or '' }}">{{ '✓' if b.status == 'accepted' else '…' }} Received, no file · {{ b.received_at | dt('%m/%d %I:%M %p') }}{% if b.note and b.note != 'received without a file' %} · {{ b.note }}{% endif %}</span>
+        <form method="post" action="/bols/{{ b.id }}/delete" class="inline"><input type="hidden" name="next" value="/loads/{{ load.id }}#bol"><button class="btn tiny" title="Take back 'received' (the load's status doesn't change)">Undo</button></form>
+        {% else %}
+        <a class="bol-chip {{ b.status }}" href="/bols/{{ b.id }}/file" target="_blank" rel="noopener" title="{% if b.source == 'drive' %}opens in Google Drive{% else %}{{ b.pages }} page{{ 's' if b.pages != 1 }} · {{ b.source }}{% if b.scan_info %} · {{ b.scan_info }}{% endif %}{% endif %}">
+          {{ '✓' if b.status == 'accepted' else ('✕' if b.status == 'rejected' else '…') }} {{ {'telegram': 'Telegram', 'email': 'Email', 'upload': 'Uploaded', 'drive': 'Drive folder', 'app': 'Driver app'}.get(b.source, b.source) }} · {{ b.received_at | dt('%m/%d %I:%M %p') }}</a>
+        {% endif %}
+        {% if b.status in ('review', 'asking') %}<a class="small" href="/bols#bol-{{ b.id }}">review →</a>{% endif %}
+        {% if b.status == 'accepted' and b.source not in ('drive', 'manual') and can('bols', 'edit') %}
+        <form method="post" action="/bols/{{ b.id }}/to-docs" class="inline"
+              onsubmit="return confirm('Move this BOL to Documents as BOL PU? The stop will wait for its BOL again.')">
+          <input type="hidden" name="kind" value="pu_bol"><input type="hidden" name="next" value="/loads/{{ load.id }}#bol">
+          <button class="btn tiny" title="It's from the pickup / sent before unloading - moves to Documents, the stop waits for its BOL again">📎 Not the delivery BOL → BOL PU</button></form>
+        {% endif %}
+        {{ drive_tag(b, '/loads/' ~ load.id ~ '#bol') }}
+      {% else %}<span class="small muted">No BOL yet</span>{% endfor %}
+      {% if not x.ok %}
+        <button type="button" class="btn tiny" data-reveal="rcv-{{ x.stop.id }}" title="Paper BOL, or handled outside the app">Received, no file…</button>
+      {% endif %}
+      </span>
+      {% if not x.ok %}
+      <form method="post" action="/loads/{{ load.id }}/bols/received" class="inline-form bol-rcv" id="rcv-{{ x.stop.id }}" hidden>
+        <input type="hidden" name="stop_id" value="{{ x.stop.id }}">
+        <input name="note" maxlength="200" placeholder="Note, e.g. paper BOL in the office" aria-label="Note">
+        <button class="btn small ok">✓ Mark BOL received</button>
+        <span class="hint">Counts like an accepted BOL (the load becomes Delivered when every stop has one). No file is sent to Drive or factoring.</span>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}<p class="small muted">This load has no delivery stop.</p>{% endfor %}
+    {% for b in bol.loose %}<p class="small"><a href="/bols#bol-{{ b.id }}">A BOL without a stop is waiting in BOLs to review →</a></p>{% endfor %}
+    <form method="post" action="/loads/{{ load.id }}/bols" enctype="multipart/form-data" class="bol-upload">
+      <label class="bol-drop">
+        <input type="file" name="files" multiple required accept="application/pdf,image/*">
+        <span><strong>⬆ Upload BOL</strong> <span class="small muted">PDF or photos — several photos become one PDF</span></span>
+      </label>
+      {% if bol.total > 1 %}
+      <select name="stop_id" required aria-label="Which stop">
+        {% for x in bol.drops %}<option value="{{ x.stop.id }}" {{ 'selected' if not x.ok and (bol.drops | selectattr('ok', 'equalto', false) | first) == x }}>{{ x.label }}</option>{% endfor %}
+        <option value="all">SOLO BOL — one BOL for all stops</option>
+      </select>
+      {% endif %}
+      <button class="btn small primary">Save BOL</button>
+      <span class="small muted">Uploaded by you = accepted. When every stop has one, the load is Delivered.</span>
+    </form>
+  </section>
+
+  {% if send %}
+  <section class="card send-card" id="send">
+    <div class="section-title"><strong>Send to driver</strong>
+      {% set sent = msgs | selectattr('kind', 'in', ['load', 'resend']) | selectattr('ok') | list %}
+      {% if sent %}<span class="small muted">last sent {{ sent[0].sent_at | dt('%a %m/%d %I:%M %p') }}</span>{% endif %}</div>
+    <form method="post" action="/loads/{{ load.id }}/send" class="send-form">
+      <input type="hidden" name="next" value="/loads/{{ load.id }}">
+      <label class="check"><input type="checkbox" name="via" value="telegram" {{ 'checked' if send.default_telegram }} {{ 'disabled' if not send.telegram }}>
+        Telegram <span class="small muted">{% if not send.tg_ready %}not set up{% elif not send.tg_linked %}{{ send.driver.name.split(' ')[0] }} isn't connected to the bot — <a href="/drivers/{{ send.driver.id }}#telegram">send him the bot</a>{% elif send.tg_other_mode %}linked to the real bot, not this test copy{% else %}{{ send.driver.tg_username or 'linked' }}{% endif %}</span></label>
+      <label class="check"><input type="checkbox" name="via" value="email" {{ 'checked' if send.default_email }} {{ 'disabled' if not send.email }}>
+        Email <span class="small muted">{% if not send.mail_ready %}not set up{% elif not send.driver.email %}no email — <a href="/drivers/{{ send.driver.id }}#edit">add</a>{% else %}{{ send.driver.email }}{% endif %}</span></label>
+      <label class="send-note">Note to the driver <span class="small muted">(optional · Telegram and email)</span>
+        <textarea name="note" rows="2" maxlength="1000" placeholder="e.g. Check in at the guard shack, they need the PO number">{{ load.driver_note or '' }}</textarea></label>
+      <label class="check"><input type="checkbox" name="attach_rc" checked> {% if load.own_load %}Attach our rate confirmation{% else %}{% set npdf = files|length + (1 if load.ratecon_file else 0) %}{% if npdf > 1 %}Attach all {{ npdf }} PDFs of this load{% else %}Attach the rate con PDF{% endif %}{% endif %}</label>
+      {% if load.own_load %}<label class="check"><input type="checkbox" name="attach_bol" checked> Attach the BOL{{ 's' if own_drops | length > 1 }} to print <span class="small muted">({{ own_drops | length }} · one per drop)</span></label>{% endif %}
+      <label class="check"><input type="checkbox" name="text_driver" {{ 'checked' if send.sms_ready and send.sms_when != 'off' and send.sms_phone }} {{ 'disabled' if not send.sms_ready or send.sms_when == 'off' or not send.sms_phone }}>
+        Text him "RC sent" <span class="small muted">{% if not send.sms_ready %}not set up{% elif send.sms_when == 'off' %}off in Settings{% elif not send.sms_phone %}no phone — <a href="/drivers/{{ send.driver.id }}#edit">add</a>{% else %}{{ send.sms_phone }}{{ ' · if no Got it in 15 min' if send.sms_when == 'nogotit' }}{% endif %}</span></label>
+      <button class="btn small primary" {{ 'disabled' if not (send.telegram or send.email) }}>{{ 'Resend (updated)' if sent else 'Send to ' ~ send.driver.name.split(' ')[0] }}</button>
+    </form>
+    {% if test_mode %}<p class="small warnline">TEST: emails go to the test address only.</p>{% endif %}
+    {% if msgs %}
+    <ul class="msg-log small">
+      {% for m in msgs[:8] %}
+      <li class="{{ 'bad' if not m.ok }}">{{ m.sent_at | dt('%m/%d %I:%M %p') }} · {{ {'telegram': 'Telegram', 'email': 'Email', 'sms': 'SMS'}.get(m.channel, m.channel) }} ·
+        {{ {'load': 'load sent', 'resend': 'update sent', 'bol_ok': 'BOL accepted', 'bol_reject': 'asked to resend BOL',
+            'sms': '"RC sent"', 'sms_wait': '"RC sent" waiting', 'sms_skip': '"RC sent" not needed'}.get(m.kind, m.kind) }}
+        {% if not m.ok %}— failed: {{ m.detail }}{% elif m.detail %}<span class="muted">· {{ m.detail }}</span>{% endif %}
+        {% if m.acked_at %}<span class="tag s-done">Got it {{ m.acked_at | dt('%I:%M %p') }}</span>{% endif %}
+        {% if m.loaded_tap %}<span class="tag">Loaded {{ m.loaded_tap | dt('%I:%M %p') }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+
+{# v5.2 other documents of the load: from the driver app or uploaded here. Kept on the server, not in Drive. #}
+<section class="card ldoc-card" id="docs">
+  <div class="section-title"><strong>Documents{% if docs %} · {{ docs | length }}{% endif %}</strong>
+    <span class="small muted">BOL PU, lumper, scale ticket, in/out times, receipts, photos</span>
+    {% if can('bols', 'edit') %}<button type="button" class="btn small" data-reveal="ldoc-up" style="margin-left:auto">＋ Upload</button>{% endif %}</div>
+  {% if docs %}
+  <div class="table-wrap"><table class="ldoc-table">
+    <thead><tr><th>Type</th><th>Stop</th><th>From</th><th>When</th><th></th></tr></thead>
+    <tbody>
+    {% for d in docs %}
+    <tr>
+      <td><a href="/loads/{{ load.id }}/docs/{{ d.id }}" target="_blank" rel="noopener"><strong>{{ d.name }}</strong></a>
+        {% if d.kind == 'photos' %}<span class="muted small">{{ d.pages }}</span>{% elif d.pages > 1 %}<span class="muted small">{{ d.pages }} pages</span>{% endif %}
+        {% if d.amount is not none %}<span class="tag warn">{{ d.amount | money }}</span>{% endif %}
+        {% if not d.seen_at and d.source == 'app' %}<span class="tag blue">New</span>{% endif %}
+        {% if d.charge_id %}<span class="tag s-done" title="Added to the load's charges">on charges</span>{% endif %}</td>
+      <td class="small">{{ d.stop_text or 'Whole load' }}</td>
+      <td class="small">{{ d.by }}</td>
+      <td class="small nowrap">{{ d.created_at | dt('%a %m/%d %I:%M %p') }}</td>
+      <td class="nowrap" style="text-align:right">
+        <details class="row-menu"><summary class="dots" aria-label="Open, change or remove">⋮</summary>
+          <div class="row-menu-pop">
+            <a href="/loads/{{ load.id }}/docs/{{ d.id }}" target="_blank" rel="noopener">Open</a>
+            <a href="/loads/{{ load.id }}/docs/{{ d.id }}?download=1">Download</a>
+            {% if can('bols', 'edit') %}
+            <button type="button" data-reveal="ldoc-ed-{{ d.id }}">Change type / stop</button>
+            {% if d.amount is not none and not d.charge_id %}<form method="post" action="/loads/{{ load.id }}/docs/{{ d.id }}/charge" style="display:contents"><button>Add {{ d.amount | money }} to the load's charges</button></form>{% endif %}
+            <form method="post" action="/loads/{{ load.id }}/docs/{{ d.id }}/remove" onsubmit="return confirm('Remove this document? The file is deleted from the app.');" style="display:contents"><hr><button class="danger-text">Remove</button></form>
+            {% endif %}
+          </div></details></td>
+    </tr>
+    {% if can('bols', 'edit') %}
+    <tr id="ldoc-ed-{{ d.id }}" hidden><td colspan="5">
+      <form method="post" action="/loads/{{ load.id }}/docs/{{ d.id }}/edit" class="ldoc-form">
+        <label>Type<select name="kind" data-native>{% for k, v in doc_kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == d.kind }}>{{ v }}</option>{% endfor %}</select></label>
+        <label>Stop<select name="stop_id" data-native><option value="">Whole load</option>{% for s in doc_stops %}<option value="{{ s.id }}" {{ 'selected' if s.id == d.stop_id }}>{{ s.text }}</option>{% endfor %}</select></label>
+        <label>Name (Other)<input name="title" value="{{ d.title or '' }}" maxlength="60"></label>
+        <label>Amount<input name="amount" inputmode="decimal" value="{{ d.amount if d.amount is not none else '' }}"></label>
+        <button class="btn small primary">Save</button>
+      </form></td></tr>
+    {% endif %}
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="small muted">No documents yet. Drivers add them in the app (load page → Other documents).</p>{% endif %}
+  {% if can('bols', 'edit') %}
+  <form method="post" action="/loads/{{ load.id }}/docs" enctype="multipart/form-data" class="ldoc-form ldoc-up" id="ldoc-up" hidden>
+    <label class="bol-drop"><input type="file" name="files" multiple required accept="application/pdf,image/*">
+      <span><strong>⬆ PDFs or photos</strong> <span class="small muted">several files become one document</span></span></label>
+    <label>Type<select name="kind" data-native>{% for k, v in doc_kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <label>Stop<select name="stop_id" data-native><option value="">Whole load</option>{% for s in doc_stops %}<option value="{{ s.id }}">{{ s.text }}</option>{% endfor %}</select></label>
+    <label>Name (Other)<input name="title" maxlength="60" placeholder="e.g. Washout receipt"></label>
+    <label>Amount<input name="amount" inputmode="decimal" placeholder="lumper / receipt"></label>
+    <button class="btn small primary">Upload</button>
+  </form>
+  {% endif %}
+</section>
+
+{% if lchat %}{# v4.6: chat with this load's driver #}
+<section class="card load-chat" id="chat">
+  <div class="section-title"><strong>Chat with {{ lchat.driver.name.split(' ')[0] }}</strong> <span class="small muted">Telegram</span>
+    <a class="small" href="/messages?d={{ lchat.driver.id }}" style="margin-left:auto">open in Messages →</a></div>
+  <div class="chat-msgs small-chat" id="chat-msgs" data-driver="{{ lchat.driver.id }}" data-last="{{ lchat.last_id }}" data-load="{{ load.id }}">
+    {% with msgs = lchat.msgs, compact = True %}{% include "_chat_msgs.html" %}{% endwith %}
+    {% if not lchat.msgs %}<p class="small muted chat-empty">No messages about this load yet.</p>{% endif %}
+  </div>
+  {% if lchat.why %}<p class="small warnline">{{ lchat.why }}</p>{% else %}
+  <form method="post" action="/messages/{{ lchat.driver.id }}/send" class="chat-form" data-chat-form data-driver="{{ lchat.driver.id }}">
+    <input type="hidden" name="load_id" value="{{ load.id }}"><input type="hidden" name="next" value="/loads/{{ load.id }}#chat">
+    <div class="chat-quick">{% for k, label, _t, ans in lchat.quick %}<button type="submit" name="quick" value="{{ k }}" class="chip-btn">{{ label }}</button>{% endfor %}</div>
+    <div class="chat-row"><textarea name="text" rows="1" maxlength="3500" placeholder="Message about this load…" aria-label="Message"></textarea><button class="btn primary">Send</button></div>
+    <span class="hint">Starts with "Load {{ load.bill_number or ('#' ~ load.id) }}:" so he knows which load.</span>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% for fl in files %}{% if fl.drive_error %}<div class="flash error">{{ fl.name }}: {{ fl.drive_error }}</div>{% endif %}{% endfor %}
+{% for t in twins %}{# v4.6.11: the same load # is on another load of this driver #}
+<div class="flash warn inline-form twin-warn" style="align-items:center">
+  <span><strong>Load # {{ load.bill_number }} is on 2 loads.</strong> The other one: <a href="/loads/{{ t.id }}">pickup {{ t.pickup_date | d }}</a>
+    · {{ t.total_usd | money }} · {{ t.status | capitalize }}. Usually a revised rate con that came in as its own load.
+    Merge them? The newest rate con sets the total and dates; BOLs, sent messages and statuses of both are kept.</span>
+  <form method="post" action="/loads/{{ load.id }}/merge-twin" class="inline"><input type="hidden" name="other" value="{{ t.id }}"><button class="btn small primary">Merge into one load</button></form>
+  <form method="post" action="/loads/{{ load.id }}/not-twin" class="inline"><input type="hidden" name="other" value="{{ t.id }}"><button class="btn small">They're different loads</button></form>
+</div>
+{% endfor %}
+{% if same %}
+<div class="flash warn inline-form" style="align-items:center">
+  <span>This looks like a revised rate con of <a href="/loads/{{ same.id }}">load {{ same.bill_number }}</a>
+    ({{ same.driver }}, pickup {{ same.pickup_date | d }}). Merge them? The newest PDF then sets the total and dates.</span>
+  <form method="post" action="/loads/{{ load.id }}/merge" class="inline"><button class="btn small primary">Merge into load {{ same.bill_number }}</button></form>
+  <form method="post" action="/loads/{{ load.id }}/not-same" class="inline"><button class="btn small">It's a different load</button></form>
+</div>
+{% endif %}
+{% for r in load.review_reasons %}{% if r.startswith('Revised rate con:') %}
+<div class="flash warn inline-form" style="align-items:center">
+  <span>{{ r }}. You edited this load by hand, so it wasn't changed automatically.</span>
+  <form method="post" action="/loads/{{ load.id }}/apply-ratecon" class="inline"><button class="btn small primary">Use the revised rate con</button></form>
+  <form method="post" action="/loads/{{ load.id }}/approve" class="inline"><button class="btn small">Keep my values</button></form>
+</div>
+{% endif %}{% endfor %}
+
+<div class="grid-detail">
+  <div class="detail-left">
+  <section class="card">
+    <h3>Stops</h3>
+    <div class="timeline">
+    {% set ns = namespace(p=0, d=0) %}
+    {% for st in stops %}
+      {% if st.kind == 'pickup' %}{% set ns.p = ns.p + 1 %}{% set lbl = 'P' ~ ns.p %}{% else %}{% set ns.d = ns.d + 1 %}{% set lbl = 'D' ~ ns.d %}{% endif %}
+      <div class="tl-item">
+        <div class="tl-rail"><span class="tl-dot {{ st.kind }}">{{ lbl }}</span>{% if not loop.last %}<span class="tl-line"></span>{% endif %}</div>
+        <div class="tl-body">
+          <strong>{{ st.location_name or '—' }}</strong>
+          {% if st.address %}<a class="small" href="{{ st | fulladdr | maps }}" target="_blank" rel="noopener">{{ st | fulladdr }}</a>{% endif %}
+          <span class="small muted">{{ 'Pickup' if st.kind == 'pickup' else 'Delivery' }} · {{ st.date_text or (st.stop_date | d) }}
+            {% if st.leg_miles and not loop.first %} · {{ st.leg_miles | miles }} mi from previous stop{% endif %}</span>
+          {% set er = live.rows[loop.index0] if live and live.rows else none %}
+          {% if er %}{% if er.state == 'done' %}<span class="eta-badge done">✓ {% if er.left_text %}Left {{ er.left_text }}{% else %}Done{% endif %}</span>
+          {% elif er.state == 'here' %}<span class="eta-badge here">● At the stop{% if er.arrived_text %} since {{ er.arrived_text }}{% endif %}</span>
+          {% elif er.eta_text %}<span class="eta-badge {{ er.vs[0] if er.vs else '' }}">ETA {{ er.eta_text }}{% if er.vs %} · {{ er.vs[1] }}{% endif %}</span>{% endif %}{% endif %}
+        </div>
+      </div>
+    {% else %}
+      <p class="muted">No stops recorded.</p>
+    {% endfor %}
+    </div>
+    <div class="kv" style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px">
+      <span>Weight</span><span>{{ load.weight_lbs | num }} lbs</span>
+      <span>Total</span><span><strong>{{ load.total_usd | money }}</strong>{% if load.extras_usd or load.lumper_usd %} <a class="small" href="#charges">incl. extras</a>{% endif %}</span>
+      <span>Broker</span><span>{% if load.broker_name %}<a href="/brokers/open?name={{ load.broker_name | urlencode }}">{{ load.broker_name }}</a>{% else %}—{% endif %}</span>
+      {% set current = files | rejectattr('superseded') | list %}
+      {% for fl in current %}
+      <span>PDF{% if current|length > 1 %} {{ loop.index }}{% endif %}</span>
+      <span class="small"><a href="{{ fl.web_link }}" target="_blank" rel="noopener">{{ fl.name }}</a>
+        {% if fl.target_folder_id and fl.target_folder_id != fl.folder_id %}<span class="tag">moving…</span>{% endif %}
+        {% if fl.rename_note %}<span class="tag warn" title="It is renamed automatically once this is filled in">rename {{ fl.rename_note }}</span>{% endif %}
+        <form method="post" action="/files/{{ fl.drive_file_id }}/hide" class="inline"><input type="hidden" name="load_id" value="{{ load.id }}">
+          <button class="btn tiny" title="Remove this PDF from the load in the app (it stays in Google Drive)">Remove</button></form></span>
+      {% endfor %}
+      {% if load.ratecon_file %}<span>Rate con</span><span class="small"><a href="/loads/{{ load.id }}/ratecon" target="_blank" rel="noopener">{{ load.ratecon_name }}</a> <span class="muted">kept in the app</span></span>{% endif %}
+      {% if load.created_by %}<span>Added</span><span class="small muted">typed in by hand</span>{% endif %}
+      {% set older = files | selectattr('superseded') | list %}
+      {% if older %}<span>Older</span><span class="small muted">{{ older|length }} earlier version{{ 's' if older|length > 1 }} - see <a href="#charges">Rate con history</a></span>{% endif %}
+      {% if hidden_files %}<span id="pdfs">Removed</span><span class="small muted">
+        {% for fl in hidden_files %}<span class="nowrap">{{ fl.name }}
+          <form method="post" action="/files/{{ fl.drive_file_id }}/hide" class="inline"><input type="hidden" name="load_id" value="{{ load.id }}"><input type="hidden" name="undo" value="1">
+            <button class="btn tiny" title="Show it on this load again">Put back</button></form></span>{% if not loop.last %}<br>{% endif %}{% endfor %}
+        <br>still in Google Drive, just not on this load</span>{% endif %}
+    </div>
+  </section>
+
+  <section class="card charges" id="charges">
+    <h3>Charges</h3>
+    {% if charges %}
+    <table class="charges-table">
+      <tbody>
+      {% for ch in charges if ch.amount != 0 %}
+        <tr class="{{ 'note' if not ch.counts }}">
+          <td><strong>{{ labels[ch.kind] }}</strong>{% if ch.description %}<div class="small muted">{{ ch.description }}</div>{% endif %}</td>
+          <td class="small muted">{% if ch.source == 'pdf' %}rate con{% elif ch.counts %}added{% else %}note · not billed{% endif %}</td>
+          <td class="r nowrap">{{ ch.amount | money }}</td>
+          <td class="r">{% if ch.source == 'manual' %}
+            <form method="post" action="/charges/{{ ch.id }}/delete" class="inline"><input type="hidden" name="load_id" value="{{ load.id }}">
+              <button class="btn small" aria-label="Remove {{ labels[ch.kind] }} charge">Remove</button></form>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot>
+        {% if load.lumper_usd or load.extras_usd %}
+        <tr><td colspan="2" class="small">Linehaul + fuel</td><td class="r nowrap small">{{ load.linehaul_usd | money }}</td><td></td></tr>
+        {% if load.extras_usd %}<tr><td colspan="2" class="small">Extras (stop-off, layover, detention…)</td><td class="r nowrap small">{{ load.extras_usd | money }}</td><td></td></tr>{% endif %}
+        {% if load.lumper_usd %}<tr><td colspan="2" class="small">Lumpers <span class="muted">(pass-through, not in rate / mile)</span></td><td class="r nowrap small">{{ load.lumper_usd | money }}</td><td></td></tr>{% endif %}
+        {% endif %}
+        <tr class="total"><td colspan="2">Total</td><td class="r nowrap">{{ load.total_usd | money }}</td><td></td></tr>
+      </tfoot>
+    </table>
+    {% else %}
+      <p class="small muted">No charge lines yet{% if load.rate_usd %} - the rate con total is {{ load.rate_usd | money }}. Re-read the PDF (Files page) to split it into linehaul, fuel and extras{% endif %}.</p>
+    {% endif %}
+
+    <details class="add-charge" id="add-charge"{{ ' open' if not charges and not load.rate_usd }}>
+      <summary>Add a charge</summary>
+      <form method="post" action="/loads/{{ load.id }}/charges" class="inline-form">
+        <label>Type
+          <select name="kind">{% for k, lbl in charge_kinds %}<option value="{{ k }}" {{ 'selected' if k == 'layover' }}>{{ lbl }}</option>{% endfor %}</select>
+        </label>
+        <label>Amount<input name="amount" inputmode="decimal" required placeholder="250.00" style="width:110px"></label>
+        <label style="flex:1;min-width:160px">Note<input name="description" placeholder="approved by John at TQL"></label>
+        <label class="check" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="counts" checked> Counts toward the total</label>
+        <button class="btn small primary">Add</button>
+      </form>
+      <p class="small muted" style="margin:6px 0 0">For money approved without a new PDF. Untick "Counts" for notes like a lumper the broker paid directly.
+        When a revised rate con arrives, its lines replace the "rate con" ones; added charges stay.</p>
+    </details>
+
+    {% set priced = files | selectattr('pdf_total') | list %}
+    {% if priced|length > 1 %}
+    <h4 style="margin:14px 0 6px">Rate con history</h4>
+    <ul class="history small">
+      {% for fl in priced %}
+        <li>{{ fl.uploaded_at | d }} · <a href="{{ fl.web_link }}" target="_blank" rel="noopener">{{ fl.name }}</a> · <strong>{{ fl.pdf_total | float | money }}</strong>
+          {% if loop.last %}<span class="tag">current</span>{% elif fl.superseded %}<span class="tag">replaced</span>{% endif %}
+          <form method="post" action="/files/{{ fl.drive_file_id }}/hide" class="inline"><input type="hidden" name="load_id" value="{{ load.id }}">
+            <button class="btn tiny" title="Remove this PDF from the load in the app (it stays in Google Drive)">Remove</button></form></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+    <div class="kpis kpis-2x2">
+      <div class="kpi"><span>Route miles</span><strong>{{ load.route_miles | miles }}</strong></div>
+      <div class="kpi"><span>Rate / mile</span><strong>{{ load.rate_per_mile | rpm }}</strong></div>
+      <div class="kpi"><span>Est. fuel</span><strong>{{ load.est_fuel | money if load.est_fuel else '—' }}</strong>
+        {% if load.route_miles %}<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:400">{{ (load.route_miles / load.mpg) | round(0) | int }} gal · {{ load.mpg }} mpg · ${{ '%.2f' | format(load.diesel_price) }}/gal</span>{% endif %}</div>
+      <div class="kpi"><span>After fuel</span><strong>{{ (load.net_usd - load.est_fuel) | money if (load.net_usd and load.est_fuel) else '—' }}</strong>
+        {% if load.net_usd and load.est_fuel %}<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:400">{{ ((load.net_usd - load.est_fuel) / load.route_miles) | rpm }} per mile{% if load.lumper_usd %} · excl. lumpers{% endif %}</span>{% endif %}</div>
+    </div>
+  </div>
+
+  <div class="detail-right">
+    <section class="card load-map-card" style="padding:0;overflow:hidden">
+      {% if points or load.route_geometry %}
+        <div class="lm-wrap" id="lm-wrap">
+          <div id="map" role="img" aria-label="Route map{% if live and live.pin %} with truck {{ load.truck_number }}{% endif %}"></div>
+          {% if load.route_miles %}<div class="lm-box"><strong>{{ load.route_miles | miles }} mi</strong>{% if drive_text %} · about {{ drive_text }} driving{% endif %}</div>{% endif %}
+          <div class="lm-tools">
+            {% if route_url %}<a class="btn small" href="{{ route_url }}" target="_blank" rel="noopener">Open in Google Maps ↗</a>{% endif %}
+            <button type="button" class="btn small" id="lm-full" aria-pressed="false">⤢ Full screen</button>
+          </div>
+        </div>
+      {% else %}
+        <div class="map-empty">
+          {% if not routing_on %}
+            <strong>Route map is off</strong>
+            <span class="small">Set MAPS_PROVIDER and its API key in .env to see the route, miles and fuel cost (README → Route miles).</span>
+          {% elif load.route_status == 'error' %}
+            <strong>Couldn't calculate the route</strong><span class="small">{{ load.route_error }}</span>
+          {% else %}
+            <strong>Route not calculated yet</strong><span class="small">{% if load.route_error %}{{ load.route_error }}{% else %}It's done automatically within a few minutes, or press Recalculate.{% endif %}</span>
+          {% endif %}
+          {% if route_url %}<a class="btn small" href="{{ route_url }}" target="_blank" rel="noopener" style="margin-top:8px">Open in Google Maps ↗</a>{% endif %}
+        </div>
+      {% endif %}
+    </section>
+
+
+    {% if trip or live %}
+    <section class="card eld-trip" id="eld">
+      <div class="section-title"><strong>From the ELD</strong>
+        {% if load.truck_number %}<a class="small" href="/fleet/map?sel={{ load.truck_number | urlencode }}">Show on Fleet map →</a>{% endif %}</div>
+      {% if live and live.pos %}
+      <p class="eld-now {{ 'stale' if not live.fresh }}">
+        <span class="dot {{ 'moving' if live.moving else ('stale' if not live.fresh else 'stopped') }}" aria-hidden="true"></span>
+        <strong>Truck {{ load.truck_number }}:</strong>
+        {{ live.place or 'position known' }}
+        · {% if live.moving %}moving {{ live.speed }} mph{% elif live.fresh %}stopped{% else %}no new data{% endif %}
+        · seen {{ live.seen }}
+        {% if live.to_next is not none and not live.delivered %}· about {{ live.to_next }} mi to the next stop{% endif %}
+      </p>
+      {% if live.hos and not live.delivered %}<p class="hos-line {{ live.hos.level if live.hos.fresh else 'old' }}" style="margin:4px 0 0">
+        <strong>Log ({{ load.driver }}):</strong> {{ live.hos.status_text }}{% if live.hos.since_short %} for {{ live.hos.since_short }}{% endif %}
+        · {{ live.hos.drive_hm }} driving left · shift {{ live.hos.shift_hm }} · cycle {{ live.hos.cycle_hm }}
+        <span class="small muted">· Sharp, {{ live.hos.as_of }}{% if not live.hos.fresh %} — old, ETA without hours{% endif %}</span></p>
+      {% for lv, w in eld_warn %}<p class="hos-warn {{ lv }}" style="margin:4px 0 0">⚠ {{ w }}</p>{% endfor %}{% endif %}
+      {% elif live %}
+      <p class="small muted" style="margin:6px 0 0">No position from the ELD for truck {{ load.truck_number }} yet.</p>
+      {% endif %}
+      {% if live and live.pos and not live.fresh and not live.delivered %}<p class="small muted" style="margin:4px 0 0">The last position is over 3 hours old, so there's no ETA.</p>{% endif %}
+
+      <details class="eld-more" {{ 'open' if trip and trip.suggest }}>
+      <summary>Details — ETA per stop, arrived / left, actual miles</summary>
+      {% if live and live.rows %}
+      <div class="table-scroll">
+      <table class="eld-visits eta-table">
+        <thead><tr><th>Stop</th><th>Appointment</th><th>ETA</th><th>vs appointment</th><th>Arrived / left</th></tr></thead>
+        <tbody>
+        {% for r in live.rows %}{% set v = (trip.visits[loop.index0] if trip and not trip.none and trip.visits else none) %}
+          <tr class="{{ 'done' if r.state == 'done' }}">
+            <td><span class="badge {{ r.stop.kind }}">{{ r.label }}</span> {{ (r.stop.city | title) if r.stop.city else (r.stop.location_name or '—') }}{% if r.stop.state %}, {{ r.stop.state }}{% endif %}</td>
+            <td class="nowrap">{{ r.appt_text }}</td>
+            <td class="nowrap">{% if r.state == 'done' %}<span class="muted">—</span>{% elif r.state == 'here' %}<strong>At the stop</strong>{% elif r.eta_text %}{{ r.eta_text }}{% if r.breaks %}<div class="small muted">{{ r.breaks }}</div>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td>{% if r.vs %}<span class="vs {{ r.vs[0] }}">{{ r.vs[1] }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="small">{% if r.arrived %}{{ r.visit_text }}
+                {% if v and v.waited %}<div class="{{ 'bad' if v.wait_min > 120 else 'muted' }}">waited {{ v.waited }}{% if v.wait_min > 120 %} ({{ v.wait_min - 120 }} min over 2 h free){% endif %}</div>{% endif %}
+              {% elif r.state == 'done' %}<span class="muted">{{ 'marked Delivered' if r.stop.kind == 'drop' else 'marked Loaded' }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% endif %}
+
+      {% if trip and not trip.none %}
+        <div class="kpis" style="margin:12px 0 0">
+          <div class="kpi"><span>Estimated</span><strong>{{ load.route_miles | miles }}</strong></div>
+          <div class="kpi"><span>Actual (odometer)</span><strong>{{ (trip.actual ~ ' mi') if trip.actual else '—' }}</strong>
+            {% if trip.diff is not none and trip.diff is defined %}<span class="small {{ 'bad' if trip.far else 'muted' }}" style="text-transform:none;letter-spacing:0;font-weight:400">{{ '+' if trip.diff >= 0 }}{{ trip.diff }} mi · {{ '+' if trip.pct >= 0 }}{{ trip.pct }}%</span>{% endif %}</div>
+          <div class="kpi"><span>$/mi on actual</span><strong>{{ trip.rpm | rpm if trip.rpm else '—' }}</strong></div>
+        </div>
+        {% if trip.how %}<p class="small muted" style="margin:6px 0 0">Actual miles {{ trip.how }}.</p>{% endif %}
+        {% if trip.suggest %}
+        <form method="post" action="/loads/{{ load.id }}/eld-status" hx-post="/loads/{{ load.id }}/eld-status" hx-swap="none" class="eld-suggest">
+          <input type="hidden" name="status" value="{{ trip.suggest.status }}"><input type="hidden" name="at" value="{{ trip.suggest.at.isoformat() }}">
+          <input type="hidden" name="next" value="/loads/{{ load.id }}">
+          <span>{{ trip.suggest.text }} at <strong>{{ trip.suggest.at | dt('%a %I:%M %p') }}</strong>, but the load is still <strong>{{ load.status | title }}</strong>.</span>
+          <button class="btn small primary">Mark {{ trip.suggest.status | title }} at {{ trip.suggest.at | dt('%I:%M %p') }}</button>
+        </form>
+        {% endif %}
+        {% if trip.by_state %}
+        <div class="eld-states">{% for st, mi in trip.by_state.items() %}<span><strong>{{ st }}</strong> {{ mi | round(0) | int }} mi</span>{% endfor %}</div>
+        {% endif %}
+        {% if trip.no_map_points %}<p class="small muted" style="margin:8px 0 0">Arrival times need the stops on the map (route miles) — not calculated for this load.</p>{% endif %}
+      {% elif trip and trip.none and not (live and live.pos) %}
+        <p class="small muted" style="margin:6px 0 0">No ELD positions for this truck around these dates.</p>
+      {% endif %}
+      <p class="small muted" style="margin:8px 0 0">ETA ≈ miles left ÷ {{ '%g' | format(live.mph if live else 55) }} mph + {{ '%g' | format(live.dwell_h if live else 1) }} h at each stop{% if live and live.use_hos %} + the breaks his hours need (30 min, 10 h, 34 h — from Sharp){% else %} (driver breaks not counted: no hours of service for this driver){% endif %} — an estimate, in each stop's local time.
+        Arrived / left = the truck within ¾ mile of the stop. Suggestions only — nothing changes by itself. <a href="/settings/eld#eta">Change</a></p>
+      </details>
+    </section>
+    {% endif %}
+
+    <section class="card avg-line">
+      {% if load.driver_id %}<strong>{{ load.driver }}'s {{ month_start.strftime('%B') }}</strong> <span class="muted small">({{ avg.loads }} loads)</span> ·
+      {{ avg.miles | miles }} mi/load · {{ avg.rpm | rpm }}/mi · fuel {{ avg.fuel | money if avg.fuel else '—' }}/load{% else %}<span class="muted">Assign a driver to compare with their averages.</span>{% endif %}
+      {% if load.route_status is none and load.route_error and (points or load.route_geometry) %}<p class="small" style="margin:8px 0 0"><span class="tag warn">Route update waiting</span> {{ load.route_error }}</p>{% endif %}
+      <p class="hint">Miles are routing estimates{% if load.route_provider %} ({{ 'Google' if load.route_provider == 'google' else 'OpenRouteService, truck routing' }}){% endif %}.
+        Fuel = miles ÷ truck MPG × diesel price ({{ settings.diesel_source or 'set on the Equipment page' }}).</p>
+    </section>
+  </div>
+</div>
+
+{% if points or load.route_geometry %}
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+  (function () {
+    const pts = {{ points | tojson }};
+    const line = {{ (load.route_geometry or []) | tojson }};
+    const truck = {{ (live.pin if live and live.pin else none) | tojson }};
+    const map = L.map('map', { scrollWheelZoom: false });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+    const bounds = [], FIT = { paddingTopLeft: [40, 64], paddingBottomRight: [40, 30] };
+    if (line.length) { L.polyline(line, { color: '#1d4ed8', weight: 5, opacity: .85 }).addTo(map); bounds.push(...line); }
+    pts.forEach(p => {
+      const pickup = p.label.startsWith('P');
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14],
+        html: '<span class="tl-dot ' + (pickup ? 'pickup' : 'drop') + '" style="border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)">' + p.label + '</span>' }) })
+        .addTo(map).bindTooltip(p.name);
+      bounds.push([p.lat, p.lng]);
+    });
+    if (truck) {
+      L.marker([truck.lat, truck.lng], { zIndexOffset: 1000, icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+        html: '<span class="lm-truck ' + (truck.moving ? 'moving' : 'stopped') + '">{{ load.truck_number or "" }}</span>' }) })
+        .addTo(map).bindTooltip({{ ('Truck ' ~ (load.truck_number or '') ~ (' · ' ~ live.place if live and live.place else '') ~ ' · ' ~ (live.seen if live else '')) | tojson }});
+      bounds.push([truck.lat, truck.lng]);
+    }
+    if (bounds.length) map.fitBounds(bounds, FIT);
+    const wrap = document.getElementById('lm-wrap'), btn = document.getElementById('lm-full');
+    function setFull(on) {
+      wrap.classList.toggle('full', on); document.body.classList.toggle('lm-noscroll', on);
+      btn.textContent = on ? '✕ Exit full screen' : '⤢ Full screen'; btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      map.scrollWheelZoom[on ? 'enable' : 'disable']();
+      setTimeout(() => { map.invalidateSize(); if (bounds.length) map.fitBounds(bounds, FIT); }, 60);
+    }
+    btn.addEventListener('click', () => setFull(!wrap.classList.contains('full')));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && wrap.classList.contains('full')) setFull(false); });
+  })();
+</script>
+{% endif %}
+{% endblock %}

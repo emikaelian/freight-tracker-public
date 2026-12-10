@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kpis, otr_tag %}
+{% block title %}Factoring · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/factoring"{% endblock %}
+{% block content %}
+{# v4.8 board BE: each load's ⋮ has its actions; "All ready BOLs (zip)" at the top.
+   v5.2.5: tick boxes + a bar at the bottom for several loads at once; the tab's order (By day / Driver / Broker / Amount /
+   My order - drag ⋮⋮, ▲▼ on the phone). #}
+<div class="page-head ph48">
+  <div><h1>Factoring</h1>
+    <p class="ph-sub">Upload the BOLs to the factoring website every day, then mark them uploaded</p></div>
+  <div class="head-right">
+    {% if ready_ids %}<form method="post" action="/factoring/action" class="inline">
+      <input type="hidden" name="next" value="{{ here_url }}"><input type="hidden" name="action" value="zip">
+      {% for i in ready_ids %}<input type="hidden" name="ids" value="{{ i }}">{% endfor %}
+      <button class="btn small primary" title="Rate cons + BOLs of every load ready to upload, in one zip">⤓ All ready BOLs (zip) · {{ ready_ids | length }}</button></form>{% endif %}
+    <a class="btn small" href="/factoring.xlsx?view={{ view }}{{ '&week=' ~ week.start.isoformat() if view == 'up' }}">⤓ Excel</a>
+  </div>
+</div>
+{{ kpis(cards) }}
+
+<div class="tabs-row">
+  <nav class="tabs fact-views" aria-label="Show">
+    {% for v in view_urls %}<a href="{{ v.url }}" class="{{ 'on' if view == v.key }}" {% if view == v.key %}aria-current="page"{% endif %}>{{ v.label }}{% if v.n is not none %} <span class="count">{{ v.n }}</span>{% endif %}</a>{% endfor %}
+  </nav>
+  <form method="get" action="/factoring" class="inline-form fact-filters">
+    {% if view != 'ready' %}<input type="hidden" name="view" value="{{ view }}">{% endif %}{% if view == 'up' %}<input type="hidden" name="week" value="{{ week.start.isoformat() }}">{% endif %}
+    <select name="driver" data-autosubmit aria-label="Driver"><option value="">All drivers</option>{% for d in drivers %}<option value="{{ d.id }}" {{ 'selected' if drv == d.id }}>{{ d.name }}</option>{% endfor %}</select>
+    <input type="search" name="q" value="{{ text }}" placeholder="Load #, Ref #, broker" aria-label="Search">
+  </form>
+</div>
+<div class="fact-sortrow">
+  {% if view == 'up' %}<span class="up-week">
+  <span class="wk-nav"><a href="{{ prev_url }}" aria-label="Previous week">‹</a><span class="wk-l">Uploaded {{ week.start.strftime('%a %m/%d') }} – {{ week.end.strftime('%a %m/%d') }}</span><a href="{{ next_url }}" aria-label="Next week">›</a></span>
+  <a class="small" href="{{ this_url }}">this week</a></span>{% else %}<span></span>{% endif %}
+  {# v5.3.2: sort by clicking the column names; the phone (no column names) gets a Sort list #}
+  <form method="post" action="/factoring/sort" id="fact-sortf" class="fact-sort-phone">
+    <input type="hidden" name="tab" value="{{ view }}"><input type="hidden" name="next" value="{{ here_url }}">
+    <label class="small muted">Sort <select name="sort" data-native onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">
+      {% for v, lab in [('day', ('Delivered' if view == 'wait' else 'BOL in') ~ ' · newest first'), ('day:asc', ('Delivered' if view == 'wait' else 'BOL in') ~ ' · oldest first'),
+                        ('driver', 'Driver A → Z'), ('broker', 'Broker A → Z'), ('amount', 'Amount · biggest first'), ('load', 'Load #'),
+                        ('check', 'Check week'), ('mine', 'My order')] %}
+      <option value="{{ v }}" {{ 'selected' if sort == v }}>{{ lab }}</option>{% endfor %}</select></label>
+  </form>
+</div>
+
+
+{% if fx %}{# v5.3.19: added to a load after it was uploaded (a revised rate con with detention…) - sent by itself #}
+<div class="card fx-card" id="fx">
+  <div class="fx-head"><strong>{{ 'Added after the load was uploaded' if view == 'ready' else 'Extras sent this week' }}</strong>
+    <span class="small muted">{{ 'send these to factoring by themselves - the revised rate con + the BOL' if view == 'ready' else 'detention, layover… added after their load' }}</span></div>
+  <table class="fact-table fx-table cards-on-phone">
+    <thead><tr><th>Load #</th><th>What</th><th>Driver</th><th>Broker</th><th class="r">Amount</th><th>Files</th><th></th></tr></thead>
+    <tbody>
+    {% for x in fx %}
+      <tr data-fx="{{ x.id }}">
+        <td class="nowrap"><a class="mono" href="/loads/{{ x.load_id }}">{{ x.bill_number or ('#' ~ x.load_id) }}</a></td>
+        <td><strong>{{ x.kind }}</strong>{% if x.note %} <span class="small muted">· {{ x.note }}</span>{% endif %}</td>
+        <td>{{ x.driver or '—' }}</td><td>{{ x.broker_name or '—' }}</td>
+        <td class="r nowrap"><strong>+{{ x.amount | money }}</strong></td>
+        <td><a class="btn small" href="/factoring/extras/{{ x.id }}.zip" title="The revised rate con + the BOL">⤓ Papers</a></td>
+        <td class="r nowrap"><form method="post" action="/factoring/extras/{{ x.id }}" class="inline"><input type="hidden" name="next" value="{{ here_url }}">
+          {% if view == 'ready' %}<button class="btn small primary" name="action" value="sent">✓ Mark sent</button>
+          {% else %}<span class="small muted">{{ x.factored_at | dt('%a %m/%d') }}</span> <button class="btn small" name="action" value="undo">Undo</button>{% endif %}</form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% if sort_key == 'mine' %}<p class="fact-mine small">My order · <button form="fact-sortf" name="col" value="day" class="link-btn btn small">back to sorting by {{ 'Delivered' if view == 'wait' else 'BOL in' }}</button></p>{% endif %}
+<div class="table-scroll">
+<form id="fact-bulk" method="post" action="/factoring/action"><input type="hidden" name="next" value="{{ here_url }}"></form>
+<table class="fact-table f48 cards-on-phone" data-fact-tab="{{ view }}" {% if sort_key == 'mine' %}data-mine{% endif %}>
+  <thead><tr><th class="fgrip-c"></th><th class="fsel-c"><input type="checkbox" class="fsel-all" aria-label="Select all"></th>{% macro sth(col, label, cls='') -%}
+  {%- set on = sort_key == col -%}
+  <th class="fsort {{ cls }} {{ 'on' if on }}" {% if on %}aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><button form="fact-sortf" name="col" value="{{ col }}"
+    title="{{ ('Sorted by ' ~ label ~ ' - click for the other way') if on else ('Sort by ' ~ label) }}">{{ label }}<span class="ar" aria-hidden="true">{{ ('▼' if sort_desc else '▲') if on else '↕' }}</span></button></th>
+{%- endmacro %}
+{{ sth('load', 'Load #') }}{{ sth('driver', 'Driver') }}{{ sth('broker', 'Broker') }}{{ sth('day', 'Delivered' if view == 'wait' else 'BOL in') }}{{ sth('amount', 'Amount', 'r') }}<th>Files</th>{{ sth('check', 'Check') }}<th></th></tr></thead>
+  {% for g in groups %}
+  <tbody>
+    <tr class="fact-day"><td colspan="10"><strong>{{ g.title }}</strong> <span class="muted">· {{ g.rows | length }} load{{ 's' if g.rows | length != 1 }} · {{ g.total | money }}</span></td></tr>
+    {% for r in g.rows %}
+    <tr class="fact-row {{ 'done' if r.factored_at }}" data-id="{{ r.id }}" data-amount="{{ r.amount }}">
+      <td class="fgrip-c"><span class="fgrip" title="Drag to put it where you want (My order)" aria-hidden="true">⋮⋮</span>
+        {% if sort_key == 'mine' %}<span class="fmove"><button type="button" data-fmove="-1" aria-label="Move up">▲</button><button type="button" data-fmove="1" aria-label="Move down">▼</button></span>{% endif %}</td>
+      <td class="fsel-c"><input type="checkbox" class="fsel" name="ids" value="{{ r.id }}" form="fact-bulk" aria-label="Select {{ r.bill_number or r.id }}"></td>
+      <td class="mono"><a href="/loads/{{ r.id }}">{{ r.bill_number or ('#' ~ r.id) }}</a>{% if r.customer_ref %}<div class="small muted">Ref {{ r.customer_ref }}</div>{% endif %}</td>
+      <td>{{ r.driver or '—' }}</td>
+      <td class="small">{{ r.broker_name or '—' }}{% set ot = (otr_tags | default({})).get(r.id) %}{% if ot and not r.factored_at %} {{ otr_tag(ot, quiet=True, on=otr_on | default(False)) }}{% endif %}</td>
+      <td class="nowrap">{% if view == 'wait' %}{{ r.deliv | d('%a %m/%d') if r.delivered_at else 'on the road' }}
+        {% elif r.bol_skip %}<a href="/loads/{{ r.id }}#bol" title="{{ r.bol_skip_note or '' }}">No BOL needed</a>
+        {% else %}<a href="/loads/{{ r.id }}#bol">BOL {{ (r.bols_ok ~ '/' ~ r.drops) if r.drops > 1 else '✓' }}</a>{% if r.bol_at %} <span class="muted">· {{ r.bol_at | dt('%a %I:%M %p') }}</span>{% endif %}{% endif %}</td>
+      <td class="r nowrap">{{ r.amount | money }}</td>
+      <td>{% set ot = otr_state.get(r.id, {}) %}{% if ot.inv %}<span class="tag otr-tag" title="OTR invoice #{{ ot.inv }}{{ ' (stage - test)' if otr_env == 'stage' }}">OTR ✓{{ ' test' if otr_env == 'stage' }}</span> {% endif %}{% if r.factored_at %}<span class="tag s-done" title="{{ r.factored_at | dt('%a %m/%d %I:%M %p') }}">Uploaded · {{ r.factored_at | dt('%m/%d') }}</span>
+        {% elif r.up_front and not r.delivered_at %}<span class="tag">Not delivered</span>
+        {% elif r.bol_ok or r.bol_skip %}<span class="tag blue">RC + BOL ready</span>{% else %}<span class="tag warn">BOL {{ r.bols_ok }}/{{ r.drops }}</span>{% endif %}</td>
+      <td class="nowrap small">{% if r.week %}<a href="/settlements?week={{ r.week.isoformat() }}&driver={{ r.driver_id }}">week of {{ r.week | d('%m/%d') }}</a>{% else %}<span class="muted">when the BOL is in</span>{% endif %}{% if r.up_front %} <span class="tag purple" title="{{ r.pay_note or '' }}">up front</span>{% elif r.moved %} <span class="tag purple" title="{{ r.pay_note or '' }}">moved</span>{% endif %}</td>
+      <td class="r"><details class="row-menu"><summary class="dots" aria-label="Actions">⋮</summary><div class="row-menu-pop">
+        <form method="post" action="/factoring/action"><input type="hidden" name="next" value="{{ here_url }}"><input type="hidden" name="ids" value="{{ r.id }}"><button name="action" value="zip">⤓ RC + BOLs (zip)</button></form>
+        {% if r.factored_at %}
+        <form method="post" action="/factoring/action"><input type="hidden" name="next" value="{{ here_url }}"><input type="hidden" name="ids" value="{{ r.id }}"><button name="action" value="not_uploaded">↩ Undo "uploaded"</button></form>
+        {% else %}
+        <form method="post" action="/factoring/action"><input type="hidden" name="next" value="{{ here_url }}"><input type="hidden" name="ids" value="{{ r.id }}"><button name="action" value="uploaded">✓ Mark uploaded to factoring</button></form>
+        {% endif %}
+        {% if r.driver_id %}<button type="button" data-panel="fm-{{ r.id }}" data-show="move">↔ Move to another check…</button>{% endif %}
+        {% if view != 'wait' %}{% set ot = otr_state.get(r.id, {}) %}{# v5.4.0: Send to OTR (factoring API) #}
+        {% if not ot.inv %}<button type="button" data-panel="fm-{{ r.id }}" data-show="otr" data-otr-box="/factoring/otr/{{ r.id }}/box">📤 Send to OTR…</button>
+        {% else %}<button type="button" data-panel="fm-{{ r.id }}" data-show="otr" data-otr-box="/factoring/otr/{{ r.id }}/box?mode=docs">📎 Send {{ 'new documents' if ot.new_docs else 'more files' }} to OTR{% if ot.new_docs %} ({{ ot.new_docs }}){% endif %}…</button>{% endif %}
+        {% endif %}
+        <hr><a href="/loads/{{ r.id }}">Open the load</a>
+        {% if r.driver_id and r.week %}<a href="/settlements?week={{ r.week.isoformat() }}&driver={{ r.driver_id }}">Open his check</a>{% endif %}
+      </div></details></td>
+    </tr>
+    <tr class="row-panel" id="fm-{{ r.id }}" hidden><td colspan="10">
+    <div data-part="otr" class="otr-body" data-otr-body>Loading…</div>
+    {% if r.driver_id %}<div data-part="move">
+      <form method="post" action="/factoring/action" class="rp-fields">
+        <input type="hidden" name="next" value="{{ here_url }}"><input type="hidden" name="ids" value="{{ r.id }}"><input type="hidden" name="action" value="move">
+        <strong class="rp-mv-t">Move {{ r.bill_number or ('#' ~ r.id) }} to another check</strong>
+        <label>Week<select name="to_week">{% for w in week_opts %}<option value="{{ w.value }}" data-sub="{{ w.sub }}" {{ 'selected' if r.week and r.week.isoformat() == w.value }}>{{ w.label }}</option>{% endfor %}<option value="back" data-sub="the week it was picked up">Back to its own week</option></select></label>
+        <label class="grow">Note<input name="note" maxlength="200" placeholder="driver asked…"></label>
+        <button class="btn small primary">Move</button>
+        <button type="button" class="btn small" data-panel="fm-{{ r.id }}" data-show="move">Cancel</button>
+      </form></div>{% endif %}</td></tr>
+    {% endfor %}
+  </tbody>
+  {% else %}
+  <tbody><tr><td colspan="10" class="muted">{{ {'ready': 'Nothing to upload — every load with a BOL is uploaded.', 'wait': 'No load is waiting for its BOL.', 'up': 'Nothing uploaded in this week.'}[view] }}</td></tr></tbody>
+  {% endfor %}
+</table>
+</div>
+<div class="fact-bar" data-fact-bar hidden>
+  <strong><span data-fact-n>0</span> selected</strong> <span class="fb-sum">· <span data-fact-sum>$0.00</span></span>
+  {% if view == 'up' %}<button form="fact-bulk" name="action" value="not_uploaded" class="fb-btn">↩ Undo "uploaded"</button>
+  {% else %}<button form="fact-bulk" name="action" value="uploaded" class="fb-btn main">✓ Mark uploaded</button>{% endif %}
+  <button form="fact-bulk" name="action" value="zip" class="fb-btn">⤓ RC + BOLs (zip)</button>
+  {% if view == 'ready' and otr_on and not otr_check %}<button form="fact-bulk" name="action" value="otr" class="fb-btn">📤 Send to OTR</button>{% endif %}
+  <button type="button" class="fb-x" data-fact-clear>✕ Clear</button>
+</div>
+{% endblock %}

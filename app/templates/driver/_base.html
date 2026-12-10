@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14213D">
+  <title>{% block title %}Freight{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css?v=5.4.8">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Freight">
+  <script src="/static/passkey.js?v=5.4.8" defer></script>
+  <script src="/static/ptr.js?v=5.4.8" defer></script>
+  <script src="/static/outbox.js?v=5.4.8" defer></script>
+  <script src="/static/push.js?v=5.4.8" defer></script>
+</head>
+{# v5.1 the driver app: its own look - a navy header, a compact bottom bar, nothing from the office menu #}
+<body class="dapp{{ ' dapp-plain' if plain }}">
+{% if view_as %}<div class="dapp-viewas">Viewing as {{ drv.name }} · read only · <a href="/drivers/{{ drv.id }}">back to his page</a></div>{% endif %}
+{% if not plain %}
+<header class="dapp-top">
+  <div class="dapp-top-row">
+    <div class="dapp-title"><h1>{% block heading %}{% endblock %}</h1>
+      <small>{{ drv.name }}{% if eq.truck %} · Truck {{ eq.truck }}{% endif %}{% if eq.trailer %} · Trailer {{ eq.trailer }}{% endif %}</small></div>
+  </div>
+</header>
+{% endif %}
+<main class="dapp-main">
+<div id="dapp-outbox" role="status" hidden></div>
+{% block main %}{% endblock %}
+</main>
+{% if not plain %}
+<nav class="dapp-bar" aria-label="Driver app">
+  <a href="/d/today{{ q }}" class="{{ 'on' if tab == 'today' }}" {{ 'aria-current=page' if tab == 'today' }}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Today</a>
+  <a href="/d/loads{{ q }}" class="{{ 'on' if tab == 'loads' }}" {{ 'aria-current=page' if tab == 'loads' }}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 10h4l3 3v3h-7z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>Loads</a>
+  {# Settlements and Chat join here in step 3 #}
+  <a href="/d/settings{{ q }}" class="dapp-gear {{ 'on' if tab == 'settings' }}" aria-label="Settings" {{ 'aria-current=page' if tab == 'settings' }}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+</nav>
+{% endif %}
+</body>
+</html>

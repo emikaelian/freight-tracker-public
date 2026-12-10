@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}ELD connections · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>ELD connections</h1>
+    <p class="small muted" style="margin:4px 0 0"><a href="/settings">← Settings</a> · keys are entered once here and can be replaced any time · read only: nothing is sent to the ELDs</p></div>
+  {% if cards %}<form method="post" action="/eld/connections/{{ cards[0].id }}"><input type="hidden" name="action" value="check"><button class="btn small">Check now</button></form>{% endif %}
+</div>
+
+{% if not vault_ok %}
+<div class="flash warn eld-setup" style="margin-bottom:14px"><strong>One-time setup — the fields below stay locked until this is done:</strong> keys are stored encrypted, so the server needs an encryption key first.
+  On the server, run <code>python3 -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"</code>,
+  put the result in <code>.env</code> as <code>APP_ENCRYPTION_KEY=…</code> and restart (<code>docker compose up -d</code>). Keep a copy of it somewhere safe —
+  without it, saved keys can't be read and have to be entered again.</div>
+{% endif %}
+{% if test_msg %}<div class="flash {{ 'ok' if test_msg.ok else 'error' }}" style="margin-bottom:14px">{{ test_msg.msg }}</div>{% endif %}
+
+<div class="eld-grid">
+  <div class="eld-cards">
+  {% for c in cards %}{% set fid = 'eldr-' ~ c.id %}
+    <section class="card eld-card">
+      <div class="eld-top">
+        <strong class="eld-name">{{ c.label }}</strong>
+        <span class="st {{ 'ok-tag' if c.state == 'Connected' else ('bad-tag' if c.state == 'Problem' else 'off-tag') }}">{{ c.state }}</span>
+        <span class="small muted">{{ c.info or '' }}{% if c.last_ok_at %} · checked {{ c.last_ok_at | dt('%m/%d %I:%M %p') }}{% endif %}{% if c.req_day %} · {{ c.req_count }} requests today{% endif %}</span>
+      </div>
+      {% if c.last_error %}<p class="small bad" style="margin:0">{{ c.last_error }}</p>{% endif %}
+      {% if c.provider == 'sharp' %}<p class="small {{ 'bad' if c.hos_error else 'muted' }}" style="margin:0">Hours of service: {% if c.hos_error %}{{ c.hos_error }}{% elif c.hos_at %}updated {{ c.hos_at | dt('%m/%d %I:%M %p') }}{% else %}waiting for the first check{% endif %}</p>{% endif %}
+      <div class="eld-fields">
+        <div><span class="lbl">Token</span><span class="mono masked">{% if c.env %}from .env (wins){% elif c.secret_last4 %}••••••••••••{{ c.secret_last4 }}{% else %}not set{% endif %}</span></div>
+        {% if c.provider == 'logitex' %}
+        <div><span class="lbl">Your company ID</span><span class="mono masked">{{ c.company_shown or 'not set' }}</span></div>
+        <div><span class="lbl">Account ID (optional)</span><span class="mono masked">{{ c.account_id or 'not set' }}</span></div>
+        {% endif %}
+      </div>
+      <div class="eld-actions">
+        <form method="post" action="/eld/connections/{{ c.id }}"><input type="hidden" name="action" value="test"><button class="btn small">Test</button></form>
+        <button type="button" class="btn small" data-reveal="{{ fid }}">Replace</button>
+        <form method="post" action="/eld/connections/{{ c.id }}"><input type="hidden" name="action" value="toggle"><button class="btn small">{{ 'Stop' if c.enabled else 'Start' }}</button></form>
+        <details class="eld-remove"><summary class="btn small">Remove</summary>
+          <form method="post" action="/eld/connections/{{ c.id }}" class="inline"><input type="hidden" name="action" value="remove">
+            <span class="small">Delete the key and stop collecting? Saved miles stay.</span> <button class="btn small danger">Yes, remove</button></form></details>
+      </div>
+      <form method="post" action="/eld/connections/{{ c.id }}" class="eld-form" id="{{ fid }}" hidden autocomplete="off">
+        <input type="hidden" name="action" value="replace">
+        <label>New token<input type="password" name="token" placeholder="{{ 'leave empty to keep the saved one' if c.secret_last4 else 'paste the token' }}" autocomplete="new-password"></label>
+        {% if c.provider == 'logitex' %}
+        <label>Your company ID<input name="company_id" value="{{ c.company_id or '' }}" placeholder="UUID from GTG support" class="mono"></label>
+        <label>Account ID (optional)<input name="account_id" value="{{ c.account_id or '' }}" class="mono"></label>
+        {% endif %}
+        <span class="pc-actions"><span class="small muted">Tested first — the old key keeps working until the new one passes.</span>
+          <button type="button" class="btn small" data-reveal="{{ fid }}">Cancel</button><button class="btn small primary">Test &amp; save</button></span>
+      </form>
+    </section>
+  {% endfor %}
+  {% for p in missing %}
+    <section class="card eld-card add">
+      <div class="eld-top"><strong class="eld-name">{{ providers[p] }}</strong><span class="st off-tag">Not connected</span></div>
+      <form method="post" action="/eld/connections" class="eld-form" autocomplete="off">
+        <input type="hidden" name="provider" value="{{ p }}">
+        <label>Token<input type="password" name="token" required placeholder="{{ 'paste the token' if vault_ok else 'locked — set APP_ENCRYPTION_KEY first' }}" autocomplete="new-password" {{ 'disabled' if not vault_ok }}></label>
+        {% if p == 'logitex' %}
+        <label>Your company ID<input name="company_id" required placeholder="UUID from GTG support" class="mono" {{ 'disabled' if not vault_ok }}></label>
+        <label>Account ID (optional)<input name="account_id" class="mono" {{ 'disabled' if not vault_ok }}></label>
+        {% endif %}
+        <span class="pc-actions"><button class="btn small primary" {{ 'disabled' if not vault_ok }}>Test &amp; save</button></span>
+      </form>
+    </section>
+  {% endfor %}
+    <section class="card eld-card add"><div class="eld-top"><strong class="eld-name">Motive</strong><span class="st off-tag">Later</span></div>
+      <p class="small muted" style="margin:0">Comes in a later version.</p></section>
+  </div>
+
+  <aside class="card eld-side">
+    <h3>Check interval</h3>
+    <form method="post" action="/settings/eld/interval" class="inline-form">
+      <label>Every<select name="minutes" data-autosubmit>{% for m in [1, 2, 5, 10, 15, 30] %}<option value="{{ m }}" {{ 'selected' if interval == m }}>{{ m }} min</option>{% endfor %}</select></label>
+      <noscript><button class="btn small">Save</button></noscript>
+    </form>
+    <p class="small" style="margin:8px 0 0">≈ <strong>{{ per_hour }} requests per hour</strong> for all ELDs (GTG allows 100 per second). Hours of service come from Sharp (one request per check for all drivers); GTG's aren't collected yet.</p>
+    <h3 style="margin-top:16px" id="eta">ETA on the load page</h3>
+    <form method="post" action="/settings/eld/eta" class="inline-form eta-form">
+      <label>Average speed<span class="unit-in"><input name="mph" inputmode="decimal" value="{{ '%g' | format(eta.mph) }}" style="width:64px"> mph</span></label>
+      <label>Time at each stop<span class="unit-in"><input name="dwell_h" inputmode="decimal" value="{{ '%g' | format(eta.dwell_h) }}" style="width:56px"> h</span></label>
+      <button class="btn small">Save</button>
+    </form>
+    <p class="small muted" style="margin:6px 0 0">ETA = miles left ÷ speed + time at each stop before it. Driver breaks aren't counted (no hours of service yet). Shown as "about".</p>
+    <h3 style="margin-top:16px">How the keys are kept safe</h3>
+    <ul class="small eld-safe">
+      <li>Saved <strong>encrypted</strong> in the database; the encryption key is only in the server's .env.</li>
+      <li>Never shown again — only the last 4 characters.</li>
+      <li>Never written to logs (Sharp's token travels in the web address; error messages leave it out).</li>
+      <li>A token in .env (LOGITEX_TOKEN / SHARP_TOKEN) wins over the one saved here.</li>
+      <li>GTG's token can see other companies — every request is filtered to your company ID.</li>
+    </ul>
+  </aside>
+</div>
+
+<section class="card table-wrap" id="link" style="padding:0;margin-top:14px">
+  <div class="section-head" style="padding:12px 16px 0"><h2 style="margin:0">Link ELD trucks and drivers to yours</h2>
+    <span class="small muted">matched automatically by unit # / VIN and name — check the orange ones, ignore accounts that aren't yours</span></div>
+  <div class="link-grid">
+    <div>
+      <h3 style="padding:10px 16px 0;margin:0">Trucks</h3>
+      <table>
+        <thead><tr><th>In the ELD</th><th>Your truck</th><th>How</th></tr></thead>
+        <tbody>
+        {% for v in vehicles %}
+          <tr class="{{ 'muted' if v.ignored or not v.active }}">
+            <td><strong class="mono">{{ v.name or v.ext_id }}</strong> <span class="eld-tag {{ v.provider }}">{{ 'GTG' if v.provider == 'logitex' else v.provider | title }}</span>
+              <div class="small muted">{% if v.vin %}VIN …{{ v.vin[-5:] }}{% endif %}{% if v.last_at %} · seen {{ v.last_at | dt('%m/%d %I:%M %p') }}{% endif %}{% if not v.active %} · inactive in the ELD{% endif %}</div></td>
+            <td><form method="post" action="/eld/vehicles/{{ v.id }}">
+              <select name="truck_id" data-autosubmit aria-label="Your truck for ELD truck {{ v.name }}">
+                <option value="">— not linked —</option>
+                {% for t in trucks %}<option value="{{ t.id }}" {{ 'selected' if v.truck_id == t.id }}>Truck {{ t.unit_number }}</option>{% endfor %}
+                <option value="ignore" {{ 'selected' if v.ignored }}>Not ours — ignore</option>
+              </select><noscript><button class="btn small">Save</button></noscript></form></td>
+            <td>{% if v.ignored %}<span class="tag">Ignored</span>{% elif v.match_how == 'vin' %}<span class="tag s-done">VIN matches</span>{% elif v.match_how == 'unit' %}<span class="tag s-done">Unit # matches</span>{% elif v.match_how == 'hand' %}<span class="tag s-done">Set by hand</span>{% elif not v.truck_id %}<span class="tag warn">Pick one</span>{% endif %}</td>
+          </tr>
+        {% else %}<tr><td colspan="3" class="muted">Trucks appear here after the first check.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h3 style="padding:10px 16px 0;margin:0">Drivers</h3>
+      <table>
+        <thead><tr><th>In the ELD</th><th>Your driver</th><th>How</th></tr></thead>
+        <tbody>
+        {% for d in edrivers %}
+          <tr class="{{ 'muted' if d.ignored }}">
+            <td><strong>{{ d.name or d.ext_id }}</strong> <span class="eld-tag {{ d.provider }}">{{ 'GTG' if d.provider == 'logitex' else d.provider | title }}</span>{% if not d.active %}<div class="small muted">inactive in the ELD</div>{% endif %}</td>
+            <td><form method="post" action="/eld/drivers/{{ d.id }}">
+              <select name="driver_id" data-autosubmit aria-label="Your driver for ELD driver {{ d.name }}">
+                <option value="">— not linked —</option>
+                {% for x in all_drivers %}<option value="{{ x.id }}" {{ 'selected' if d.driver_id == x.id }}>{{ x.name }}</option>{% endfor %}
+                <option value="ignore" {{ 'selected' if d.ignored }}>Not ours — ignore</option>
+              </select><noscript><button class="btn small">Save</button></noscript></form></td>
+            <td>{% if d.ignored %}<span class="tag">Ignored</span>{% elif d.match_how == 'name' %}<span class="tag s-done">Name matches</span>{% elif d.match_how == 'hand' %}<span class="tag s-done">Set by hand</span>{% elif d.match_how == 'check' %}<span class="tag warn">Check: close name</span>{% elif not d.driver_id %}<span class="tag warn">Pick one</span>{% endif %}</td>
+          </tr>
+        {% else %}<tr><td colspan="3" class="muted">Drivers appear here after the first check.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p class="small muted" style="margin:0;padding:10px 16px">Picking the same truck again after a correction confirms it ("Set by hand"). Linking a driver is for checking only — the map shows the driver from your truck assignments.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,296 @@
+{% extends "base.html" %}
+{% block title %}Settings · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Settings</h1></div>
+
+<div class="statusbar {{ 'warn' if status.stale }}">
+  {% if status.stale %}
+    ⚠ The collector hasn't checked in{% if status.heartbeat %} since {{ status.heartbeat.strftime('%m/%d %I:%M %p') }}{% endif %} — check the <code>collector</code> container logs.
+  {% else %}
+    Last Drive check {{ status.heartbeat.strftime('%I:%M %p') }}
+  {% endif %}
+  {% if status.queued %} · <strong>{{ status.queued }}</strong> PDF(s) in queue{% endif %}
+  {% if status.retrying %} · {{ status.retrying }} retrying{% endif %}
+  <form method="post" action="/sync" class="inline"><button class="btn small">Check Drive now</button></form>
+</div>
+
+<div class="cards2">
+  <section class="card">
+    <h3>Connections</h3>
+    {% for c in connections %}
+    <div class="set-row" id="{{ 'conn-' ~ c.form if c.form }}">
+      <strong>{{ c.name }}</strong>
+      <span><span class="st {{ 'ok-tag' if c.ok else 'off-tag' }}">{{ c.state }}</span> <span class="small">{{ c.detail }}</span></span>
+      <span class="set-btns">{% if c.form %}<button type="button" class="btn small" data-reveal="cf-{{ c.form }}">Change</button>{% endif %}{% if c.link %}<a class="btn small" href="{{ c.link }}">{{ c.link_text }}</a>{% endif %}</span>
+    </div>
+    {% if c.form %}{% set g = conn_forms[c.form] %}
+    <form method="post" action="/settings/connection/{{ c.form }}" enctype="multipart/form-data" class="conn-form" id="cf-{{ c.form }}" hidden>
+      {% for f in g.fields %}
+      <div class="cf-field">
+        <label for="cf-{{ f.name }}">{{ f.label }}</label>
+        {% if f.src == 'env' %}
+          <div class="cf-env">{% if f.secret %}•••• {{ f.last4 }}{% else %}<code>{{ f.value or '(empty)' }}</code>{% endif %} <span class="tag">from .env</span>
+            <span class="small muted">— the .env file wins. Delete the line there to manage it here.</span></div>
+        {% elif f.name == 'GOOGLE_SA_JSON' and f.src == 'file' %}
+          <div class="cf-env"><span class="tag">secrets/service-account.json</span> <span class="small muted">— the file on the server is used.</span></div>
+        {% elif f.kind == 'select' %}
+          <select name="{{ f.name }}" id="cf-{{ f.name }}">{% for v, lab in f.opts %}<option value="{{ v }}" {{ 'selected' if v == f.value }}>{{ lab }}</option>{% endfor %}</select>
+        {% elif f.kind == 'file' %}
+          <input type="file" name="{{ f.name }}" id="cf-{{ f.name }}" accept=".json,application/json" {{ 'disabled' if not enc_ok }}>
+          {% if f.src == 'app' %}<label class="check small"><input type="checkbox" name="{{ f.name }}__clear"> remove the saved key</label>{% endif %}
+        {% elif f.secret %}
+          <input type="password" name="{{ f.name }}" id="cf-{{ f.name }}" autocomplete="new-password" {{ 'disabled' if not enc_ok }}
+                 placeholder="{{ ('•••• ' ~ f.last4 ~ ' saved — type a new one to change') if f.src == 'app' else 'paste it here' }}">
+          {% if f.src == 'app' %}<label class="check small"><input type="checkbox" name="{{ f.name }}__clear"> remove</label>{% endif %}
+        {% else %}
+          <input type="{{ 'email' if f.kind == 'email' else 'text' }}" name="{{ f.name }}" id="cf-{{ f.name }}" value="{{ f.value }}" autocomplete="off">
+        {% endif %}
+        {% if f.help %}<span class="hint">{{ f.help }}</span>{% endif %}
+      </div>
+      {% endfor %}
+      {% if not enc_ok %}<p class="small bad" style="margin:0">Keys and passwords can't be saved here until APP_ENCRYPTION_KEY is set in .env.</p>{% endif %}
+      <div class="cf-actions">
+        <button class="btn small primary">Save</button>
+        {% if c.form in ('telegram', 'email', 'drive', 'gemini', 'boldrive', 'sms', 'otr', 'fmcsa') %}<button class="btn small" formaction="/settings/connection/{{ c.form }}/test" formenctype="application/x-www-form-urlencoded" title="Uses what's saved">Test</button>{% endif %}
+        <button type="button" class="btn small" data-reveal="cf-{{ c.form }}">Cancel</button>
+      </div>
+    </form>
+    {% endif %}
+    {% endfor %}
+    <p class="small muted" style="margin:10px 0 0">Keys and passwords are saved encrypted and never shown again (only the last 4 characters). A value in the server's <code>.env</code> wins over the one saved here.</p>
+  </section>
+
+  <div>
+    <section class="card">
+      <h3>Google Drive &amp; files</h3>
+      <div class="set-row"><strong>Service account</strong><span class="small">{% if sa_email %}<code class="copy">{{ sa_email }}</code> · share every folder with it as Editor{% else %}<span class="bad">no key yet — <a href="#conn-drive">upload it in Connections</a></span>{% endif %}</span><span></span></div>
+      <div class="set-row"><strong>Unassigned folder</strong><span class="small">{% if unassigned_folder %}<a href="https://drive.google.com/drive/folders/{{ unassigned_folder }}" target="_blank" rel="noopener">Open in Drive</a>{% else %}off — <a href="#conn-drive">set it in Connections</a>{% endif %}</span><span></span></div>
+      <div class="set-row"><strong>Driver folders</strong><span class="small">{{ n_folders }} folders · set on each driver in Fleet → Drivers</span><a class="btn small" href="/fleet/drivers">Drivers</a></div>
+      <div class="set-row"><strong>PDFs read per folder</strong><span class="small">{{ files_per_folder }} newest{{ ' (all)' if not files_per_folder }}</span><span></span></div>
+      <div class="set-row"><strong>PDF names</strong><span class="small mono">PICKUP CITY ST-DROP CITY ST TRUCK # BILL #</span><span></span></div>
+      <div class="set-row"><strong>File activity</strong><span class="small">{{ file_counts.get('done', 0) }} read · {{ file_counts.get('pending', 0) + file_counts.get('processing', 0) }} waiting · {{ file_counts.get('failed', 0) }} failed</span><a class="btn small" href="/files">Open</a></div>
+    </section>
+
+    <form class="card" method="post" action="/settings/board">
+      <h3>Today board</h3>
+      <div class="inline-form">
+        <label>Track loads picked up from<input type="date" name="board_start" value="{{ settings.board_start }}" required></label>
+        <button class="btn primary">Save</button>
+      </div>
+      <p class="small muted" style="margin:10px 0 0">Loads picked up before this date are history: they stay in Loads and Reports
+        (status "Not tracked") but don't appear on Today or the week boards, and there's nothing to mark.
+        Set automatically to the day version 4 was first started.</p>
+    </form>
+
+    <section class="card" id="yards">
+      <h3>Yards</h3>
+      <p class="small muted" style="margin:0 0 10px">Used by Today → Preloads. A trailer dropped in a yard's city (or at "YARD" for our own yard) shows in that yard.
+        Shipper yards are where preloads wait (e.g. North Platte).</p>
+      {% for y in yards %}{% set fid = 'yard-' ~ y.id %}
+      <form id="{{ fid }}" method="post" action="/yards/{{ y.id }}" class="inline-form yard-row">
+        <span class="tag {{ 'ok-tag' if y.kind == 'home' else '' }}" style="min-width:86px;text-align:center">{{ 'Our yard' if y.kind == 'home' else 'Shipper yard' }}</span>
+        <label>Name<input name="name" value="{{ y.name }}" required style="width:140px"></label>
+        <label>City<input name="city" value="{{ y.city or '' }}" placeholder="{{ 'e.g. Denver' if y.kind == 'home' else '' }}" {{ 'required' if y.kind != 'home' }} style="width:140px"></label>
+        <label>State<input name="state" value="{{ y.state or '' }}" maxlength="2" style="width:56px"></label>
+        {% if y.kind != 'home' %}<label>Shipper email(s) <span class="muted">for the Shipper list</span><input name="ship_emails" value="{{ y.ship_emails or '' }}" placeholder="shipping@… , dock@…" style="width:280px" autocomplete="off"></label>{% endif %}
+        <span class="yard-btns"><button class="btn small">Save</button>{% if y.kind != 'home' %}<button class="btn small" name="delete" value="1">Remove</button>{% endif %}</span>
+      </form>
+      {% endfor %}
+      <form method="post" action="/yards" class="inline-form yard-row add">
+        <span class="small muted" style="align-self:center">Add a shipper yard</span>
+        <label>Name<input name="name" required style="width:140px"></label>
+        <label>City<input name="city" required style="width:140px"></label>
+        <label>State<input name="state" maxlength="2" style="width:56px"></label>
+        <span class="yard-btns"><button class="btn small primary">Add</button></span>
+      </form>
+    </section>
+
+    <form class="card" method="post" action="/settings">
+      <h3>Fuel cost defaults</h3>
+      <div class="inline-form">
+        <label>Diesel price ($/gal)<input name="diesel_price" inputmode="decimal" value="{{ settings.diesel_price }}" required></label>
+        <label>Default MPG<input name="default_mpg" inputmode="decimal" value="{{ settings.default_mpg }}" required></label>
+        <button class="btn primary">Save</button>
+      </div>
+      <p class="small muted" style="margin:10px 0 0">Price source: {{ settings.diesel_source or 'set by hand' }}.
+        {% if eia %}Updated every week from the U.S. EIA.{% else %}Add an EIA key (Connections → Diesel price) to update it weekly from the U.S. EIA.{% endif %}
+        Trucks without their own MPG use the default. Office time zone: {{ office_tz }} (each stop uses its own).</p>
+    </form>
+
+    <section class="card" id="company">
+      <h3>Company <span class="small muted">· printed at the top of every driver settlement</span></h3>
+      <form method="post" action="/settings/company" class="form">
+        <div class="grid2">
+          <label>Company name<input name="company_name" value="{{ settings.company_name or '' }}" placeholder="ACME TRANSPORT LLC"></label>
+          <label>Phone<input name="company_phone" value="{{ settings.company_phone or '' }}"></label>
+          <label>Address <span class="small muted">(two lines)</span><textarea name="company_address" rows="2">{{ settings.company_address or '' }}</textarea></label>
+          <label>Email<input name="company_email" value="{{ settings.company_email or '' }}"></label>
+          <label>Gmail for the ✉ Gmail button <span class="small muted">(a load's ✉ Gmail opens this mailbox, searching its load #)</span>
+            <input name="gmail_account" type="email" value="{{ settings.gmail_account or '' }}" placeholder="name@gmail.com" autocomplete="off"></label>
+        </div>
+        {# v5.3.22: our own loads (we are the broker): the RC, BOL and invoice the app makes #}
+        <h4 class="own-h" id="own-docs">Our own loads <span class="small muted">· printed on the RC, BOL and invoice of a load we broker ourselves</span></h4>
+        <div class="grid2">
+          <label>MC #<input name="company_mc" value="{{ settings.company_mc or '' }}" placeholder="MC 123456"></label>
+          <label>USDOT #<input name="company_dot" value="{{ settings.company_dot or '' }}" placeholder="USDOT 1234567"></label>
+          <label>Payment terms on the invoice<input name="company_terms" value="{{ settings.company_terms or '' }}" placeholder="Net 30"></label>
+          <label>Remit to <span class="small muted">(loads not factored - empty = the company address)</span><textarea name="company_remit" rows="2">{{ settings.company_remit or '' }}</textarea></label>
+          <label>Remit to when factored <span class="small muted">(your factoring company's name and address)</span><textarea name="company_factor_remit" rows="2">{{ settings.company_factor_remit or '' }}</textarea></label>
+          <label>Notice on a factored invoice<textarea name="company_factor_notice" rows="2" placeholder="This invoice has been assigned to … Payment must be made only to them.">{{ settings.company_factor_notice or '' }}</textarea></label>
+        </div>
+        <label>Rate confirmation - terms <span class="small muted">(printed under TERMS; a draft to fill in [the brackets] - have it checked by your attorney)</span>
+          <textarea name="company_rc_terms" rows="10" class="own-terms">{{ settings.company_rc_terms or rc_terms_default }}</textarea></label>
+        <label>Bill of lading - wording above the signatures<textarea name="company_bol_text" rows="2">{{ settings.company_bol_text or bol_text_default }}</textarea></label>
+        <button class="btn small primary">Save</button>
+      </form>
+    </section>
+
+    <section class="card" id="look">
+      <h3>Look</h3>
+      <form method="post" action="/settings/compact" class="inline-form" style="align-items:center">
+        <label class="check" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--ink)"><input type="checkbox" name="on" {{ 'checked' if compact }} data-autosubmit> Compact</label>
+        <noscript><button class="btn small">Save</button></noscript>
+        <span class="small muted">Hides the grey helper sentences and keeps rows on one line. Turn it off for someone new — the explanations come back.</span>
+      </form>
+    </section>
+
+    <section class="card" id="driver-app">{# v5.1 #}
+      <h3>Driver app</h3>
+      <p class="small" style="margin:0 0 10px">The invite email, how long drivers stay signed in, and when a driver sees a load. Invites are sent from each driver's page.</p>
+      <a class="btn small" href="/settings/driver-app">Driver app settings</a>
+    </section>
+
+    {% if is_super %}<section class="card" id="backup">{# v5.3.0 #}
+      <h3>Backup</h3>
+      <p class="small" style="margin:0 0 10px">The whole database, every night, encrypted, to Google Drive.</p>
+      <a class="btn small" href="/settings/backup">Backup</a>
+    </section>{% endif %}
+
+    <section class="card" id="users">
+      <h3>Users and roles</h3>
+      {% if is_super %}
+      <p class="small" style="margin:0 0 10px">Everyone signs in with their own email, password and authenticator code.</p>
+      <div class="inline-form"><a class="btn small" href="/settings/users">Users</a><a class="btn small" href="/settings/roles">Roles</a>
+        <a class="btn small" href="/settings/log">Sign-in log</a></div>
+      {% else %}
+      <p class="small" style="margin:0">Only the super admin manages users and roles.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+<section class="card bdrive" id="bol-drive" style="margin-top:14px">
+  <div class="section-title"><strong>BOL copies in Google Drive</strong>
+    <span class="st {{ 'ok-tag' if bdrive.connected and not bdrive.error else 'off-tag' }}">{{ ('Problem' if bdrive.error else 'Connected') if bdrive.connected else 'Not connected' }}</span></div>
+  {% if bdrive.connected %}
+    <p class="small" style="margin:6px 0">Account <strong>{{ bdrive.account }}</strong> · Drive only, <strong>files this app created</strong> (no email; it can't see your other files)<br>
+      Copying BOLs accepted since {{ bdrive.since | dt('%m/%d/%Y %I:%M %p') }} · {{ bdrive.copied }} copied · {{ bdrive.waiting }} waiting
+      {% if bdrive.last %} · last copy {{ bdrive.last | dt('%a %m/%d %I:%M %p') }}{% endif %}</p>
+    {% if bdrive.error %}<p class="small bad" style="margin:4px 0">{{ bdrive.error }}</p>{% endif %}
+    <p class="small muted" style="margin:4px 0">Each driver gets a folder <strong>BOLs - name</strong> (made with his first BOL). Drag it once into his existing BOL folder — the app keeps adding to it wherever it is. The folder link is on his driver page.</p>
+    <div class="inline-form">
+      <form method="post" action="/settings/connection/boldrive/test" class="inline"><button class="btn small">Test</button></form>
+      <form method="post" action="/settings/bol-drive/disconnect" class="inline"><button class="btn small">Disconnect</button></form>
+    </div>
+  {% elif not bdrive.ready %}
+    <p class="small" style="margin:6px 0">First: in Google Cloud (the same project as the Drive key) make an <strong>OAuth client ID</strong> of type <strong>Desktop app</strong>
+      (consent screen: External → <strong>In production</strong>, or the sign-in stops after 7 days). Put its Client ID and secret in
+      <a href="#conn-boldrive">Connections → BOL copies in Drive → Change</a>. Then connect the account here.</p>
+  {% else %}
+    <ol class="small bdrive-steps">
+      <li><form method="post" action="/settings/bol-drive/connect" target="_blank" class="inline"><button class="btn small primary">Connect BOL account</button></form>
+        — opens Google. Sign in with the Gmail account that has the BOL folders and approve.
+        Google shows "Google hasn't verified this app": that's normal for your own private app → <em>Advanced</em> → continue.</li>
+      <li>The browser ends on a page that doesn't load (<code>{{ bdrive_redirect }}?…</code>). Copy its whole address and paste it here:
+        <form method="post" action="/settings/bol-drive/finish" class="inline-form" style="margin-top:6px">
+          <input name="pasted" required placeholder="{{ bdrive_redirect }}?state=…&amp;code=…" aria-label="Pasted address" style="min-width:min(520px,100%)">
+          <button class="btn small primary">Save</button></form></li>
+    </ol>
+  {% endif %}
+  <p class="small okline">Adds files only. The app never deletes, trashes, renames or overwrites anything in that Drive — deleting is yours.
+    A corrected BOL is a new file "… BOL (2)". Undo / delete in the app leave the Drive copy alone.{% if test_mode %} TEST copy: folders are named "FT TEST - BOLs - …" — connect a test account.{% endif %}</p>
+</section>
+
+{% if tgd %}
+<section class="card tgd" id="tg-drivers" style="margin-top:14px">
+  <div class="section-title"><strong>Telegram drivers</strong>
+    {% if tgd.bot %}<span class="tag ok-tag">@{{ tgd.bot }}</span>{% endif %}
+    <span class="small muted">{{ tgd.linked|length }} linked · {{ tgd.waiting|length }} waiting · {{ tgd.not_linked|length }} not linked</span></div>
+  <form method="post" action="/settings/telegram" class="inline-form tgd-switches">
+    <strong class="small">Who can connect</strong>
+    <label class="check"><input type="checkbox" name="phone_check" {{ 'checked' if tgd.phone_check }} data-autosubmit> Phone number must match a driver in the app</label>
+    <label class="check"><input type="checkbox" name="open_join" {{ 'checked' if tgd.open_join }} data-autosubmit> Drivers can connect without a personal link (just share the phone)</label>
+    <noscript><button class="btn small">Save</button></noscript>
+    <span class="hint">Setting a driver inactive unlinks him by itself.</span>
+  </form>
+
+  {% if tgd.waiting %}
+  <h4 class="tgd-h warn">Waiting for approval <span class="count">{{ tgd.waiting|length }}</span></h4>
+  {% for p in tgd.waiting %}
+  <div class="tgd-wait">
+    <strong>{{ p.who }}</strong>{% if p.phone_text %} <span class="mono">{{ p.phone_text }}</span>{% endif %}
+    <span class="small muted">{{ p.what }} · {{ p.last_at | dt('%a %m/%d %I:%M %p') }}{% if p.want_name %} · came with {{ p.want_name }}'s link{% endif %}</span>
+    <span class="tgd-acts">
+      <form method="post" action="/telegram/people/{{ p.id }}/approve" class="inline-form">
+        <select name="driver_id" aria-label="Approve as">
+          <option value="">Approve as…</option>
+          {% for d in tgd.drivers %}<option value="{{ d.id }}" {{ 'selected' if d.id == p.want_driver_id }}>{{ d.name }}</option>{% endfor %}
+        </select>
+        <button class="btn small primary">Approve</button></form>
+      <form method="post" action="/telegram/people/{{ p.id }}/ignore" class="inline"><button class="btn small">Ignore</button></form>
+    </span>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  <h4 class="tgd-h">Linked drivers</h4>
+  <div class="table-wrap">
+  <table class="tight">
+    <thead><tr><th>Driver</th><th>Telegram</th><th>Phone</th><th>Connected</th><th>Last message</th><th></th></tr></thead>
+    <tbody>
+    {% for d in tgd.linked %}
+      <tr class="{{ 'inactive' if not d.active }}"><td><a href="/drivers/{{ d.id }}#telegram">{{ d.name }}</a>{% if not d.ok_here %} <span class="tag warn" title="Linked to the real bot - this test copy won't message him">real bot</span>{% endif %}</td>
+        <td>{{ d.tg_username or '—' }}</td><td class="small">{{ d.phone_state }}</td>
+        <td class="nowrap small">{{ d.tg_linked_at | dt('%m/%d/%Y') }}</td><td class="nowrap small">{{ d.tg_last_at | dt('%a %m/%d %I:%M %p') if d.tg_last_at else '—' }}</td>
+        <td class="r"><form method="post" action="/drivers/{{ d.id }}/telegram" class="inline"><input type="hidden" name="action" value="unlink"><input type="hidden" name="next" value="/settings#tg-drivers"><button class="btn small">Unlink</button></form></td></tr>
+    {% else %}<tr><td colspan="6" class="muted">Nobody yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="tgd-two">
+    <div>
+      <h4 class="tgd-h">Not linked yet</h4>
+      {% for d in tgd.not_linked %}
+      <div class="tgd-row"><a href="/drivers/{{ d.id }}#telegram">{{ d.name }}</a><span class="mono small muted">{{ d.phone_text or 'no phone in the app' }}</span>
+        {% if d.invite %}<a class="btn small" href="{{ d.invite }}">Text him the bot</a>{% endif %}</div>
+      {% else %}<p class="small muted">Every active driver is linked.</p>{% endfor %}
+      <p class="hint">"Text him the bot" opens a text message: the bot's address + "press Start and share your phone".</p>
+    </div>
+    <div>
+      <h4 class="tgd-h">Recent strangers <span class="small muted">(nothing they send is saved)</span></h4>
+      {% for p in tgd.strangers %}
+      <div class="tgd-row"><span class="small muted nowrap">{{ p.last_at | dt('%a %m/%d %I:%M %p') }}</span><strong>{{ p.who }}</strong>
+        <span class="small">{{ p.what }}{% if p.status == 'ignored' %} · <em>ignored</em>{% elif p.status == 'asked' %} · <em>no phone shared</em>{% endif %}</span></div>
+      {% else %}<p class="small muted">Nobody.</p>{% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}
+{% if chat_set %}
+<section class="card" id="messages" style="margin-top:14px">
+  <h3>Messages (chat with drivers)</h3>
+  <form method="post" action="/settings/messages" class="inline-form" style="align-items:flex-end">
+    <label>Your messages show as<input name="chat_name" value="{{ chat_set.name }}" maxlength="40" style="width:140px"></label>
+    <label>"Unanswered" after (min)<input name="unanswered" value="{{ chat_set.unanswered }}" inputmode="numeric" style="width:70px"></label>
+    <label style="flex:1;min-width:260px">Urgent words (red pop-up, louder sound)<input name="urgent_words" value="{{ chat_set.words }}"></label>
+    <button class="btn small primary">Save</button>
+  </form>
+  <div class="inline-form" style="margin-top:10px;align-items:center">
+    <label class="check" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="msg-sound"> Sound for new messages (this computer)</label>
+    <button type="button" class="btn small" id="msg-notify" hidden>Allow browser notifications</button>
+    <span class="hint">The pop-up, sound and notification come on any page of the app. Urgent ones stay on screen until you close them.</span>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Reports · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/reports /reports/weeksheet"{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Reports</h1>
+  <span class="head-acts"><a class="btn small" href="/export.csv?{{ export_qs }}">Export CSV</a>
+    <a class="btn small primary" href="/reports/weeksheet" title="The week sheet: each driver's loads that were sent to him">Week sheet</a></span></div>
+
+<form class="filters card" method="get" action="/reports" id="rfilters">
+  <label>Period
+    <select name="range" data-autosubmit>
+      {% for k, v in ranges %}<option value="{{ k }}" {{ 'selected' if r.key == k }} data-sub="{{ range_subs.get(k, '') }}">{{ v }}</option>{% endfor %}
+    </select>
+  </label>
+  {% if r.key == 'week' and r.nav and not r.nav.this %}<input type="hidden" name="date" value="{{ r.start.isoformat() }}">{% endif %}
+  {% if r.key == 'custom' %}
+  <label>From<input type="date" name="from" value="{{ r.start.isoformat() }}"></label>
+  <label>To<input type="date" name="to" value="{{ r.last.isoformat() }}"></label>
+  {% endif %}
+  <label>Driver
+    <select name="driver" data-autosubmit>
+      <option value="">All drivers</option>
+      {% for d in drivers %}<option value="{{ d.id }}" {{ 'selected' if driver == d.id }}>{{ d.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <button class="btn primary">Apply</button>
+</form>
+
+<div class="report-head">
+  {% if r.nav %}<a class="btn small" href="/reports?range=week&date={{ r.nav.prev }}{{ '&driver=' ~ driver if driver }}" aria-label="Previous week">‹</a>{% endif %}
+  <h2 style="margin:0">{{ r.label }}</h2>
+  {% if r.nav %}<a class="btn small" href="/reports?range=week&date={{ r.nav.next }}{{ '&driver=' ~ driver if driver }}" aria-label="Next week">›</a>
+    {% if not r.nav.this %}<a class="small" href="/reports?range=week{{ '&driver=' ~ driver if driver }}">this week</a>{% endif %}{% endif %}
+</div>
+<div class="kpis">
+  <div class="kpi"><span>Revenue</span><strong>{{ t.revenue | money }}</strong><small class="muted">{{ t.loads }} loads · avg {{ t.avg_rate | money }}</small></div>
+  <div class="kpi"><span>Linehaul + fuel</span><strong>{{ t.linehaul | money }}</strong></div>
+  <div class="kpi"><span>Extras</span><strong>{{ t.extras | money }}</strong><small class="muted">stop-off · layover · detention</small></div>
+  <div class="kpi"><span>Lumpers</span><strong>{{ t.lumpers | money }}</strong><small class="muted">pass-through</small></div>
+  <div class="kpi"><span>Miles</span><strong>{{ t.miles | miles if t.miles else '—' }}</strong><small class="muted">avg {{ t.avg_miles | miles if t.avg_miles else '—' }} / load</small></div>
+  <div class="kpi"><span>Rate / mile</span><strong>{{ t.rpm | rpm }}</strong><small class="muted">excl. lumpers</small></div>
+  <div class="kpi"><span>Est. fuel</span><strong>{{ t.fuel | money if t.fuel else '—' }}</strong><small class="muted">{{ 'real MPG once the ELD is on' }}</small></div>
+</div>
+
+<div class="cards2">
+  <section class="card">
+    <div class="section-head" style="padding:0 0 10px"><h3 style="margin:0">Revenue per week</h3><span class="small muted">last 8 weeks{% if driver %} · this driver{% endif %}</span></div>
+    <div class="bars" role="img" aria-label="Revenue per week for the last 8 weeks">
+      {% for w in weeks %}
+        <div class="b {{ 'cur' if loop.last }}" title="Week of {{ w.week.strftime('%m/%d') }}: {{ w.revenue | money }} · {{ w.loads }} loads">
+          <span>{{ ('$%.1fk' % (w.revenue / 1000)) if w.revenue else '$0' }}</span>
+          <i style="height: {{ (w.revenue / max_week * 150) | round(0, 'ceil') | int if max_week else 0 }}px"></i>
+          <span class="muted">{{ w.week.strftime('%m/%d') }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <p class="small muted" style="margin:8px 0 0">By pickup date. The current week (light) is still filling up.</p>
+  </section>
+  <section class="card table-wrap">
+    <div class="section-head"><h3 style="margin:0">Best and worst lanes</h3><span class="small muted">rate / mile, {{ r.label }}</span></div>
+    {% if lanes %}
+    <table class="lane-table" style="min-width:0">
+      <thead><tr><th>Lane</th><th class="r">Loads</th><th class="r">Avg miles</th><th class="r">$/mi</th></tr></thead>
+      <tbody>
+      {% for ln in lanes %}
+        <tr><td>{{ ln.lane }}</td><td class="r">{{ ln.loads }}</td><td class="r">{{ ln.miles | miles }}</td>
+            <td class="r {{ ln.cls }}">{{ ln.rpm | rpm }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="empty-small">Lanes appear once loads have route miles.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card table-wrap">
+  <div class="section-head"><h3 style="margin:0">Per driver</h3></div>
+  <table>
+    <thead><tr><th>Driver</th><th class="r">Loads</th><th class="r">Revenue</th><th class="r">Extras</th><th class="r">Lumpers</th>
+      <th class="r">Miles</th><th class="r">Avg miles</th><th class="r">$/mi</th><th class="r">Est. fuel</th></tr></thead>
+    <tbody>
+    {% for s in summary %}
+      <tr><td>{% if s.driver_id %}<a class="name-link" href="/drivers/{{ s.driver_id }}"><strong>{{ s.driver }}</strong></a>{% else %}<a class="name-link" href="/loads?tab=unassigned"><strong>{{ s.driver or 'Unassigned' }}</strong></a>{% endif %}{% if s.flagged %} <span class="tag warn">{{ s.flagged }} to review</span>{% endif %}</td>
+        <td class="r">{{ s.loads }}</td><td class="r"><strong>{{ s.revenue | money }}</strong></td>
+        <td class="r">{{ s.extras | money if s.extras else '—' }}</td><td class="r">{{ s.lumpers | money if s.lumpers else '—' }}</td>
+        <td class="r">{{ s.miles | miles }}</td><td class="r">{{ s.avg_miles | miles }}</td>
+        <td class="r">{{ s.rpm | rpm }}</td><td class="r">{{ s.fuel | money }}</td></tr>
+    {% else %}<tr><td colspan="9" class="muted">No loads in this period.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card table-wrap">
+  <div class="section-head"><h3 style="margin:0">Per truck</h3></div>
+  <table>
+    <thead><tr><th>Truck</th><th class="r">Loads</th><th class="r">Revenue</th><th class="r">Miles</th><th class="r">$/mi</th><th class="r">MPG used</th><th class="r">Est. fuel</th></tr></thead>
+    <tbody>
+    {% for s in trucks %}
+      <tr><td><strong>{{ s.truck or 'No truck' }}</strong></td><td class="r">{{ s.loads }}</td><td class="r">{{ s.revenue | money }}</td>
+        <td class="r">{{ s.miles | miles }}</td><td class="r">{{ s.rpm | rpm }}</td><td class="r">{{ s.mpg or '—' }}</td><td class="r">{{ s.fuel | money }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">No loads in this period.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card table-wrap" id="ifta">
+  <div class="section-head">
+    <h3 style="margin:0">IFTA miles by state · {{ ifta_key[:4] }} Q{{ ifta_key[-1] }} <span class="small muted">({{ ifta_start | d }} – {{ ifta_end | d }})</span></h3>
+    <span class="ifta-q">{% for k in quarters %}<a class="btn small {{ 'primary' if k == ifta_key }}" href="?{{ request_qs | default('') }}q={{ k }}#ifta">{{ k[:4] }} Q{{ k[-1] }}</a>{% endfor %}
+      {% if ifta and ifta.rows %}<a class="btn small" href="/reports/ifta.csv?q={{ ifta_key }}">Download CSV</a>{% endif %}</span>
+  </div>
+  {% if not eld_on %}
+    <p class="muted" style="margin:0 0 12px">Connect an ELD in <a href="/settings/eld">Settings → ELD</a> — miles by state are built from the trucks' positions.</p>
+  {% elif not ifta.rows %}
+    <p class="muted" style="margin:0 0 12px">No ELD miles saved for this quarter yet.</p>
+  {% else %}
+  <table>
+    <thead><tr><th>Truck</th>{% for st in ifta.states %}<th class="r">{{ st }}</th>{% endfor %}<th class="r">Total</th><th></th></tr></thead>
+    <tbody>
+      {% for r_ in ifta.rows %}
+      <tr><td><strong>{{ r_.unit }}</strong></td>{% for v in r_.cells %}<td class="r">{{ '{:,.0f}'.format(v) if v else '—' }}</td>{% endfor %}
+        <td class="r"><strong>{{ '{:,.0f}'.format(r_.total) }}</strong></td>
+        <td>{% if r_.gaps %}<span class="tag warn" title="No positions for over an hour while the state changed - those miles were split between the two states">{{ r_.gaps }} gap{{ 's' if r_.gaps > 1 }} to check</span>{% endif %}</td></tr>
+      {% endfor %}
+      <tr class="ifta-total"><td><strong>All trucks</strong></td>{% for v in ifta.totals %}<td class="r"><strong>{{ '{:,.0f}'.format(v) }}</strong></td>{% endfor %}
+        <td class="r"><strong>{{ '{:,.0f}'.format(ifta.total) }}</strong></td><td></td></tr>
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="small muted" style="margin:10px 0 0">From the ELD positions (GTG history + positions saved every few minutes). For checking and planning —
+    your ELD's own IFTA report is the official record. Gallons per state come later with WEX.</p>
+</section>
+{% endblock %}

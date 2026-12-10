@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag %}
+{% block title %}Search · Freight Tracker{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Search{% if q %} · “{{ q }}”{% endif %}</h1>
+  <p class="hint">Load #, Ref #, broker, truck or trailer number, driver name or phone.</p></div></div>
+{% if not q %}<p class="muted">Type in the search box at the top (shortcut: <kbd>/</kbd>).</p>
+{% elif not n %}<div class="card"><p class="muted" style="margin:0">Nothing found for “{{ q }}”.</p></div>
+{% else %}
+{% if res.loads %}
+<section class="card" style="margin-bottom:12px">
+  <h3>Loads <span class="muted small">{{ res.loads|length }}</span></h3>
+  <div class="table-scroll"><table class="tight">
+    <thead><tr><th>Load #</th><th>Ref #</th><th>Route</th><th>Driver</th><th>Pickup</th><th>Status</th></tr></thead>
+    <tbody>{% for r in res.loads %}<tr>
+      <td class="mono"><a href="/loads/{{ r.id }}">{{ r.bill_number or ('#' ~ r.id) }}</a></td><td class="mono small">{{ r.customer_ref or '' }}</td>
+      <td>{{ (r.pu or '?') | title }} → {{ (r.dr or '?') | title }}</td>
+      <td>{% if r.driver_id %}<a href="/drivers/{{ r.driver_id }}">{{ r.driver }}</a>{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+      <td class="nowrap">{{ r.pickup_date | d('%m/%d/%Y') }}</td><td>{{ status_tag(r.status, r.driver_id) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>{% endif %}
+<div class="cards3">
+  {% if res.drivers %}<section class="card"><h3>Drivers</h3>{% for d in res.drivers %}<p style="margin:4px 0"><a href="/drivers/{{ d.id }}">{{ d.name }}</a>{% if not d.active %} <span class="tag">inactive</span>{% endif %}{% if d.phone %} <span class="small muted">{{ d.phone }}</span>{% endif %}</p>{% endfor %}</section>{% endif %}
+  {% if res.trucks %}<section class="card"><h3>Trucks</h3>{% for x in res.trucks %}<p style="margin:4px 0"><a href="/fleet/map?sel={{ x.unit_number | urlencode }}">Unit {{ x.unit_number }}</a> <span class="small muted">{{ [x.make, x.model] | select | join(' ') }}</span></p>{% endfor %}<a class="small" href="/fleet/trucks">All trucks →</a></section>{% endif %}
+  {% if res.trailers %}<section class="card"><h3>Trailers</h3>{% for x in res.trailers %}<p style="margin:4px 0"><a href="/fleet/trailers#tl-{{ x.id }}">Trailer {{ x.trailer_number }}</a> <span class="small muted">{{ x.kind or '' }}</span></p>{% endfor %}</section>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

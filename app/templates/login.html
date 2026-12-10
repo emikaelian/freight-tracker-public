@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1e3a8a">
+  <title>Sign in · Freight Tracker</title>
+  <link rel="stylesheet" href="/static/style.css?v=5.4.8">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Freight">
+  <script src="/static/passkey.js?v=5.4.8" defer></script>
+</head>
+<body class="login-page">
+{# v5.0: sign in with email + password, then the authenticator code. First time: own password, email, authenticator. #}
+<div class="card login auth-card">
+  <div class="auth-brand"><span class="logo" aria-hidden="true">FT</span><h1>Freight Tracker</h1></div>
+  {% if test_mode %}<p class="auth-test">TEST copy</p>{% endif %}
+  {% if msg %}<div class="flash warn" role="status">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+
+  {% if step == 'login' %}
+  <form method="post" action="/login" class="auth-form">
+    <label>Email <input name="email" type="text" inputmode="email" autocomplete="username webauthn" value="{{ email or '' }}"
+           autocapitalize="none" spellcheck="false" required autofocus></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary big" type="submit">Sign in</button>
+  </form>
+  <div class="auth-or" data-passkey-only data-phone-only hidden><span>or</span></div>
+  <button type="button" class="btn big passkey-btn" data-passkey-login data-passkey-only data-phone-only hidden>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1M15 9v1M12 9v4h-1M9.5 15.5a3.5 3.5 0 0 0 5 0"/></svg>
+    Sign in with Face ID</button>
+  <p class="auth-err" data-passkey-error hidden></p>
+
+  {% elif step == 'password' %}
+  <h2>Choose your password</h2>
+  <p class="auth-help">{% if user.email %}{{ user.email }} · {% endif %}at least 12 characters. A short sentence works well, e.g. <em>three trucks to omaha</em>.</p>
+  <form method="post" action="/login/password" class="auth-form">
+    <input type="text" name="username" value="{{ user.email or '' }}" autocomplete="username" hidden>
+    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="12" required autofocus></label>
+    <label>Same password again <input name="password2" type="password" autocomplete="new-password" minlength="12" required></label>
+    <button class="btn primary big" type="submit">Continue</button>
+  </form>
+
+  {% elif step == 'email' %}
+  <h2>Your name and email</h2>
+  <p class="auth-help">From now on you sign in with your email instead of “{{ user.legacy_username or 'admin' }}”.</p>
+  <form method="post" action="/login/email" class="auth-form">
+    <label>Your name <input name="full_name" value="{{ full_name or user.full_name or '' }}" autocomplete="name" required autofocus></label>
+    <label>Email <input name="email" type="email" value="{{ email or user.email or '' }}" autocomplete="email" autocapitalize="none" required></label>
+    <button class="btn primary big" type="submit">Continue</button>
+  </form>
+
+  {% elif step == 'setup' %}
+  <h2>Set up the authenticator</h2>
+  <ol class="auth-steps">
+    <li>Open an authenticator app on your phone — Google Authenticator, Authy, 1Password, or the iPhone <strong>Passwords</strong> app.</li>
+    <li>Add an account and scan this code.</li>
+  </ol>
+  <div class="qr">{{ qr | safe }}</div>
+  <details class="auth-key"><summary>Can't scan? Type this key</summary>
+    <code class="key">{{ key }}</code>
+    <a class="small" href="{{ uri }}">Open in an authenticator app on this phone</a></details>
+  <form method="post" action="/login/setup" class="auth-form">
+    <label>3. Type the 6-digit code it shows
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" class="code-in" required autofocus></label>
+    <label class="check"><input type="checkbox" name="trust" value="1"> Trust this device for 30 days</label>
+    <button class="btn primary big" type="submit">Turn on</button>
+  </form>
+
+  {% elif step == 'codes' %}
+  <h2>Save your recovery codes</h2>
+  <p class="auth-help">If you lose your phone, each code lets you in <strong>once</strong>. Keep them somewhere safe — a password manager or printed. They're shown only now.</p>
+  <ul class="rcodes">{% for c in codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
+  <div class="auth-row">
+    <button type="button" class="btn" data-copy-codes="{{ codes | join('\n') }}">Copy</button>
+    <a class="btn" download="freight-tracker-recovery-codes.txt" href="data:text/plain;charset=utf-8,{{ ('Freight Tracker recovery codes (' ~ user.email ~ ')\n\n' ~ codes | join('\n')) | urlencode }}">Download</a>
+  </div>
+  <form method="post" action="/login/recovery-codes" class="auth-form">
+    <label class="check"><input type="checkbox" name="saved" value="1" required> I saved these codes</label>
+    <button class="btn primary big" type="submit">Done</button>
+  </form>
+
+  {% elif step == 'code' %}
+  <h2>Enter your code</h2>
+  <p class="auth-help">{{ user.email }} · open your authenticator app and type the 6 digits for Freight Tracker.</p>
+  <form method="post" action="/login/code" class="auth-form">
+    <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7"
+           class="code-in" required autofocus></label>
+    <label class="check"><input type="checkbox" name="trust" value="1"> Trust this device for 30 days</label>
+    <button class="btn primary big" type="submit">Sign in</button>
+  </form>
+  <p class="auth-links"><a href="/login/code?recovery=1">Lost your phone? Use a recovery code</a> · <a href="/logout">Start over</a></p>
+
+  {% elif step == 'recovery' %}
+  <h2>Use a recovery code</h2>
+  <p class="auth-help">Type one of the codes you saved when you set up the authenticator. After that you set up the authenticator again on your new phone.</p>
+  <form method="post" action="/login/code" class="auth-form">
+    <label>Recovery code <input name="recovery" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus></label>
+    <button class="btn primary big" type="submit">Continue</button>
+  </form>
+  <p class="auth-links"><a href="/login/code">Back to the 6-digit code</a> · No codes? Ask your super admin to reset your 2FA.</p>
+  {% endif %}
+</div>
+</body>
+</html>

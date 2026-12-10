@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Shipper list · {{ sl.yard.name if sl.yard else '' }} · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/shipper-list"{% endblock %}
+{% block content %}
+<div class="page-head sl-noprint">
+  <div>
+    <a class="small" href="/today?view=preloads">← Preloads</a>
+    <h1>Shipper list{% if sl.yard %} · {{ sl.yard.name }}{% endif %}</h1>
+    <p class="small muted" style="margin:4px 0 0">Every load picking up there that day — booked, preloaded or already hooked. Ref # and Preload/ETA can be changed before you copy.</p>
+  </div>
+</div>
+
+{% if not sl.yards %}
+<div class="card"><p class="muted" style="margin:0">Add a shipper yard first (Settings → Yards).</p></div>
+{% else %}
+<form method="get" action="/shipper-list" class="card inline-form sl-noprint sl-pick">
+  <label>Yard<select name="yard" data-autosubmit>{% for y in sl.yards %}<option value="{{ y.id }}" {{ 'selected' if sl.yard and y.id == sl.yard.id }}>{{ y.name }}{% if y.state %}, {{ y.state }}{% endif %}</option>{% endfor %}</select></label>
+  <span class="seg sl-days">{% for d_, lbl in day_btns %}<a href="/shipper-list?yard={{ sl.yard.id }}&day={{ d_.isoformat() }}" class="{{ 'on' if d_ == sl.day }}">{{ lbl }}</a>{% endfor %}</span>
+  <label>Day<input type="date" name="day" value="{{ sl.day.isoformat() }}" data-autosubmit></label>
+  <button class="btn small primary">Show</button>
+  {% if ship and sl.rows %}<span class="sl-sent {{ 'changed' if ship.changes.text else ('ok' if ship.last else '') }}">{% if ship.last %}✉ Sent to shipper {{ ship.sent_text }}{{ ' · changed since' if ship.changes.text }}{% else %}not sent to the shipper yet{% endif %}</span>{% endif %}
+</form>
+
+<section class="card sl-card" id="sl" data-title="Loads for {{ sl.day.strftime('%a %m/%d') }}">
+  <h2 class="sl-print-title">{{ sl.yard.name }} · loads for {{ sl.day.strftime('%a %m/%d/%Y') }}</h2>
+  {% if sl.rows %}
+  <div class="table-scroll">
+  <table class="sl-table" id="sl-table">
+    <thead><tr><th>#</th><th>Load #</th><th>Ref #</th><th>Stops</th><th>Driver</th><th>Phone</th><th>Truck / Trailer</th><th>Preload/ETA</th></tr></thead>
+    <tbody>
+    {% for r in sl.rows %}
+      {% set chg = ship.changes.loads.get(r.load_no) if ship else none %}
+      <tr data-load="{{ r.id }}" class="{{ 'sl-chg' if chg }}">
+        <td class="sl-n">{{ r.n }}</td>
+        <td class="mono sl-load"><a href="/loads/{{ r.id }}">{{ r.load_no }}</a></td>
+        <td><input class="sl-in mono sl-ref" value="{{ r.ref }}" placeholder="type…" aria-label="Ref # for load {{ r.load_no }}" data-save="/loads/{{ r.id }}/customer-ref" autocomplete="off"></td>
+        <td>{{ r.stops or '—' }}</td>
+        <td class="sl-drv">{{ r.driver or '—' }}</td>
+        <td class="nowrap">{{ r.phone }}</td>
+        <td class="nowrap">{{ r.equip }}</td>
+        <td><input class="sl-in sl-pe {{ r.pe_cls }}" value="{{ r.pe }}" aria-label="Preload or ETA for load {{ r.load_no }}" autocomplete="off">
+          {% if r.pe_sub %}<div class="sl-sub">{{ r.pe_sub }}</div>{% endif %}{% if chg %}<div class="sl-chg-t">{{ chg }}</div>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="sl-actions sl-noprint">
+    {% if ship %}<button type="button" class="btn primary" id="sl-mail-open" aria-expanded="false" aria-controls="sl-mail">✉ Email to shipper</button>{% endif %}
+    <button type="button" class="btn" id="sl-copy">Copy table</button>
+    <form method="post" action="/shipper-list.xlsx" id="sl-xlsx-form" class="inline">
+      <input type="hidden" name="rows" id="sl-xlsx-rows"><input type="hidden" name="title" value="{{ sl.yard.name }} {{ sl.day.isoformat() }}">
+      <button class="btn" id="sl-xlsx">Excel (.xlsx)</button></form>
+    <button type="button" class="btn" id="sl-print">Print / PDF</button>
+    <span class="small muted" id="sl-msg">Copy keeps the table — paste it straight into the email. ETAs are whole hours in {{ (sl.zone or '') | replace('America/', '') | replace('_', ' ') }} time, as of {{ sl.as_of | dt('%I:%M %p') }}; reload the page for fresher ones.</span>
+  </div>
+  {% if ship %}
+  {% if ship.last and ship.changes.text %}
+  <div class="sl-changed sl-noprint"><span><b>Changed since you sent it {{ ship.sent_text }}:</b> {{ ship.changes.text }}</span>
+    <button type="button" class="btn small sl-upd" data-open-mail>✉ Send update</button></div>
+  {% elif ship.last %}
+  <div class="sl-done sl-noprint">Sent to {{ ship.last.to_addrs }} · {{ ship.sent_text }} · {{ ship.last.n_loads }} load{{ '' if ship.last.n_loads == 1 else 's' }}.</div>
+  {% endif %}
+  <form method="post" action="/shipper-list/email" class="sl-mail sl-noprint" id="sl-mail" hidden>
+    <input type="hidden" name="yard_id" value="{{ sl.yard.id }}"><input type="hidden" name="day" value="{{ sl.day.isoformat() }}">
+    <input type="hidden" name="rows" id="sl-mail-rows">
+    <div class="sl-mail-grid">
+      <div class="sl-mail-fields">
+        {% if not ship.mail_ready %}<p class="flash error" style="margin:0">Email isn't set up yet (Settings → Connections → Email).</p>{% endif %}
+        <label>To <span class="muted">{{ 'saved for ' ~ sl.yard.name ~ ' — change it here or in Settings → Yards' if ship.to else 'several are fine, separated by commas — kept for ' ~ sl.yard.name }}</span>
+          <input name="to" value="{{ ship.to }}" required autocomplete="off" placeholder="shipping@…, dock@…" id="sl-mail-to" data-saved="{{ ship.to }}"></label>
+        <label class="sl-save-to" hidden><input type="checkbox" name="save_to"> Save these addresses for {{ sl.yard.name }}</label>
+        <button type="button" class="linkish small sl-ccbcc-btn" {{ 'hidden' if ship.cc or ship.bcc }}>+ Cc / Bcc</button>
+        <div class="sl-ccbcc" {{ 'hidden' if not (ship.cc or ship.bcc) }}>
+          <label>Cc <span class="muted">everyone sees them</span><input name="cc" value="{{ ship.cc }}" autocomplete="off" placeholder="manager@…" id="sl-mail-cc"></label>
+          <label>Bcc <span class="muted">hidden from the others</span><input name="bcc" value="{{ ship.bcc }}" autocomplete="off" placeholder="office@…" id="sl-mail-bcc"></label>
+        </div>
+        <label>Subject<input name="subject" value="{{ ship.subject }}" id="sl-mail-subj"></label>
+        <label>Message above the table <span class="muted">remembered for this yard</span>
+          <textarea name="message" rows="3" id="sl-mail-msg">{{ ship.message }}</textarea></label>
+        <div class="sl-mail-opts">
+          <span>☑ Table in the email (like Copy table)</span>
+          <label><input type="checkbox" name="xlsx" checked id="sl-mail-xlsx"> Attach Excel</label>
+          {% if ship.copy_to %}<span class="muted">copy to {{ ship.copy_to }} (Settings)</span>{% endif %}
+        </div>
+        <div class="sl-mail-btns">
+          <button class="btn primary" {{ 'disabled' if not ship.mail_ready }}>{{ 'Send update to shipper' if ship.last else 'Send to shipper' }}</button>
+          <button type="button" class="btn" id="sl-mail-cancel">Cancel</button>
+          <span class="small muted">Goes from your email account (the same one that sends the RCs); replies come back there.</span>
+        </div>
+      </div>
+      <div class="sl-mail-prev" aria-label="What the shipper gets">
+        <div class="muted small" style="font-weight:600">What the shipper gets</div>
+        <div><b id="sl-prev-subj"></b></div>
+        <div class="small muted" id="sl-prev-who"></div>
+        <div id="sl-prev-msg" class="sl-prev-msg"></div>
+        <div id="sl-prev-table"></div>
+        <div id="sl-prev-xlsx" class="small">📎 {{ (sl.yard.name ~ ' ' ~ sl.day.isoformat()) | replace(' ', '_') }}.xlsx</div>
+      </div>
+    </div>
+  </form>
+  {% endif %}
+  {% else %}
+  <p class="muted" style="margin:0">No loads picking up at {{ sl.yard.name }} on {{ sl.day.strftime('%a %m/%d') }}.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

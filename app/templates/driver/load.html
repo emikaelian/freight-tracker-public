@@ -1,0 +1,63 @@
+{% extends "driver/_base.html" %}
+{% from "driver/_macros.html" import pill, bolmark %}
+{% block title %}{{ x.load.bill_number or ('#' ~ x.load.id) }} · Freight{% endblock %}
+{% block heading %}{{ x.load.bill_number or ('Load #' ~ x.load.id) }}{% endblock %}
+{% block main %}
+{% set l = x.load %}
+{% if note == 'bol' %}<div class="dapp-note" role="status"><strong>BOL sent</strong> - dispatch will check it.</div>
+{% elif note == 'doc' %}<div class="dapp-note" role="status"><strong>Document sent.</strong></div>
+{% elif note == 'queued' %}<div class="dapp-note wait" role="status"><strong>No signal right now.</strong> It's saved on your phone and sends by itself when you're back online.</div>{% endif %}
+{% set scan_ico %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></svg>{% endset %}
+<a class="dapp-back" href="/d/loads{{ q }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>My loads</a>
+<div class="dapp-row dapp-loadhead">{{ pill(l.status, words) }}{% if l.customer_ref %}<span class="dapp-sub">Ref # {{ l.customer_ref }}</span>{% endif %}</div>
+{% if x.leg %}<p class="dapp-leg">{{ x.leg }}</p>{% endif %}
+{% if x.rc %}<a class="dapp-btn dapp-wide" href="/d/loads/{{ l.id }}/rc{{ q }}">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>Rate con</a>{% endif %}
+
+<section class="dapp-card dapp-stops" aria-label="Stops">
+  {% for s in x.stops %}
+  <div class="dapp-stop{{ ' is-next' if x.next == loop.index0 }}">
+    <span class="dapp-dot" aria-hidden="true"></span>
+    <div class="dapp-stop-body">
+      <span class="dapp-cap">{{ s.label }}{% if x.next == loop.index0 %} · next{% endif %}</span>
+      <strong>{{ s.name or s.addr or '—' }}</strong>
+      {% if s.addr and s.name %}<span class="dapp-addr">{{ s.addr }}</span>{% endif %}
+      {% if s.when %}<span class="dapp-when">{{ s.when }}</span>{% endif %}
+      <span class="dapp-row dapp-meta">
+        {% if s.apple %}<a href="{{ s.apple }}">Navigate</a>{% endif %}
+        {% if s.google %}<a href="{{ s.google }}">Google Maps</a>{% endif %}
+        {{ bolmark(s.bol, l.status == 'delivered') }}
+      </span>
+      {% if s.bol == 'rejected' and s.why %}<span class="dapp-why">"{{ s.why }}"</span>{% endif %}
+      {% if s.kind == 'drop' and s.bol in ('missing', 'rejected') and not view_as %}
+      <a class="dapp-scan{{ ' soft' if l.status == 'booked' }}" href="/d/loads/{{ l.id }}/scan?what=bol&amp;stop={{ s.id }}">{{ scan_ico }}{{ 'Scan again' if s.bol == 'rejected' else 'Scan BOL' }}</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+
+{% if x.solo_ok and not view_as %}<a class="dapp-btn dapp-wide" href="/d/loads/{{ l.id }}/scan?what=bol&amp;stop=all">One BOL for all stops</a>{% endif %}
+
+<div class="dapp-h-row"><h2 class="dapp-h">Other documents</h2>{% if not view_as %}<a href="/d/loads/{{ l.id }}/scan?what=doc">＋ Add</a>{% endif %}</div>
+<section class="dapp-card dapp-docs">
+  {% for d in x.docs %}
+  <a class="dapp-doc" href="/d/loads/{{ l.id }}/docs/{{ d.id }}{{ q }}"><span class="ico">{{ d.icon }}</span>
+    <span><strong>{{ d.name }}</strong><small>{{ (d.stop_text or 'Whole load').split(' · ')[0] }} · {{ d.pages }} {{ ('photo' if d.kind == 'photos' else 'page') ~ ('s' if d.pages != 1 else '') }} · {{ d.created_at | dt('%a %I:%M %p') }}</small></span>
+    {% if d.amount is not none %}<span class="amt">${{ '%.2f' | format(d.amount) }}</span>{% endif %}</a>
+  {% else %}
+  <p class="dapp-sub" style="margin:0">Lumper receipts, scale tickets, in/out times, photos of the seal or the load…</p>
+  {% endfor %}
+</section>
+
+{% if x.bols %}
+<h2 class="dapp-h">BOLs sent</h2>
+<section class="dapp-card">
+  {% for b in x.bols %}
+  <div class="dapp-line"><span>{{ b.received_at | dt('%a %m/%d %I:%M %p') }}{% if b.pages %} · {{ b.pages }} page{{ 's' if b.pages != 1 }}{% endif %}</span>
+    <span class="dapp-bol {{ 'ok' if b.status == 'accepted' else ('bad' if b.status == 'rejected' else 'rv') }}">{{ b.state }}</span></div>
+  {% if b.status == 'rejected' and b.reject_reason %}<p class="dapp-sub">Why: {{ b.reject_reason }}</p>{% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

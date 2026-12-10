@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Messages · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/messages"{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Messages</h1>
+  <span class="small muted">Chat with drivers through the Telegram bot — they answer in Telegram, you see it here live.</span>
+  <button type="button" class="btn small primary" data-reveal="bc-form" style="margin-left:auto">✉ Message several drivers…</button></div>
+
+<form method="post" action="/messages/broadcast" class="card bc-form" id="bc-form" hidden>
+  <strong>Message several drivers</strong> <span class="small muted">e.g. weather, a road closure, office hours</span>
+  <div class="bc-pick">
+    <label class="check"><input type="checkbox" data-check-all="driver_ids"> <strong>All connected</strong></label>
+    {% for d in all_drivers %}<label class="check {{ 'muted' if not d.tg_chat_id }}"><input type="checkbox" name="driver_ids" value="{{ d.id }}" data-bc {{ 'disabled' if not d.tg_chat_id }}> {{ d.name }}{% if not d.tg_chat_id %} <span class="small">(not on Telegram)</span>{% endif %}</label>{% endfor %}
+  </div>
+  <textarea name="text" rows="3" required maxlength="3500" placeholder="Message to the selected drivers…" aria-label="Message"></textarea>
+  <div class="inline-form"><button class="btn primary">Send</button><button type="button" class="btn" data-reveal="bc-form">Cancel</button></div>
+</form>
+
+<div class="chat-wrap card" style="padding:0">
+  <aside class="chat-list" aria-label="Conversations">
+    <form method="get" action="/messages" class="chat-search"><input type="search" name="q" value="{{ q }}" placeholder="Search drivers / messages" aria-label="Search"></form>
+    {% for c in convs %}
+    <a class="chat-conv {{ 'on' if drv and drv.id == c.id }} {{ 'unread' if c.unread }} {{ 'urgent' if c.urgent and c.unread }}" href="/messages?d={{ c.id }}" data-conv="{{ c.id }}">
+      <span class="cc-top"><strong>{{ c.name }}</strong>{% if c.bill %}<span class="small muted">· {{ c.bill }}</span>{% endif %}
+        <span class="cc-at small muted">{{ c.at | dt('%a %I:%M %p') if c.at else '' }}</span></span>
+      <span class="cc-bot"><span class="cc-prev">{{ c.preview }}</span>{% if c.unread %}<span class="pill">{{ c.unread }}</span>{% endif %}</span>
+    </a>
+    {% else %}
+    <p class="small muted" style="padding:12px">No conversations yet. Drivers connected to the bot show up here.</p>
+    {% endfor %}
+  </aside>
+
+  {% if drv %}
+  <section class="chat-main" aria-label="Chat with {{ drv.name }}">
+    <div class="chat-head"><strong>{{ drv.name }}</strong>
+      <span class="small muted">{{ drv.tg_username or '' }}{% if cside.loads %} · on load <a href="/loads/{{ cside.loads[0].id }}">{{ cside.loads[0].bill_number or ('#' ~ cside.loads[0].id) }}</a>{% endif %}</span>
+      {% if cside.loc %}<a class="tag ok-tag chat-loc" href="{{ cside.maps }}" target="_blank" rel="noopener">📍 {{ cside.loc }}</a>{% endif %}</div>
+    <div class="chat-msgs" id="chat-msgs" data-driver="{{ drv.id }}" data-last="{{ last_id }}">
+      {% with compact = False %}{% include "_chat_msgs.html" %}{% endwith %}
+      {% if not msgs %}<p class="small muted chat-empty">No messages yet. Say hi 👋</p>{% endif %}
+    </div>
+    {% if cside.why %}<p class="small warnline" style="margin:8px 14px">{{ cside.why }}</p>{% endif %}
+    <form method="post" action="/messages/{{ drv.id }}/send" enctype="multipart/form-data" class="chat-form" data-chat-form data-driver="{{ drv.id }}">
+      <input type="hidden" name="next" value="/messages?d={{ drv.id }}">
+      <div class="chat-quick">
+        {% for k, label, _t, ans in quick %}<button type="submit" name="quick" value="{{ k }}" class="chip-btn" title="{{ 'He gets answer buttons' if ans else '' }}" {{ 'disabled' if cside.why }}>{{ label }}</button>{% endfor %}
+      </div>
+      <div class="chat-row">
+        <label class="chat-attach" title="Attach a file (PDF, picture… up to 20 MB)">📎<input type="file" name="file" hidden></label>
+        <textarea name="text" rows="1" maxlength="3500" placeholder="Message {{ drv.name.split(' ')[0] }}…  (Enter sends, Shift+Enter new line)" aria-label="Message" {{ 'disabled' if cside.why }}></textarea>
+        <button class="btn primary" {{ 'disabled' if cside.why }}>Send</button>
+      </div>
+      <span class="small muted chat-file-name" hidden></span>
+    </form>
+  </section>
+
+  <aside class="chat-side" aria-label="About {{ drv.name }}">
+    <strong><a href="/drivers/{{ drv.id }}">{{ drv.name }}</a></strong>
+    <div class="small">{% if drv.phone %}📞 <a href="tel:{{ drv.phone }}">{{ drv.phone }}</a>{% endif %}</div>
+    {% for l in cside.loads %}
+    <a class="chat-load" href="/loads/{{ l.id }}"><strong>Load {{ l.bill_number or ('#' ~ l.id) }}</strong>
+      <span class="small">{{ l.pu or '' }} → {{ l.dr or '' }}</span>
+      <span class="small muted">{{ l.status | capitalize }}{% if l.truck_number %} · truck {{ l.truck_number }}{% endif %}{% if l.trailer_number %} · trailer {{ l.trailer_number }}{% endif %}</span></a>
+    {% endfor %}
+    {% if cside.maps %}<a class="btn small" href="{{ cside.maps }}" target="_blank" rel="noopener">📍 Where he shared his location</a>{% endif %}
+    {% if cside.files %}<div><strong class="small">Files in this chat</strong>
+      {% for f in cside.files %}<div class="small">{% if f.kind == 'bol' %}📄 BOL{% if f.bol_id %} → <a href="/bols#bol-{{ f.bol_id }}">to review</a>{% endif %}{% elif f.file_url %}<a href="{{ f.file_url }}" target="_blank" rel="noopener">{{ '🎤' if f.kind == 'voice' else ('🖼' if f.is_image else '📎') }} {{ f.file_name }}</a>{% endif %} <span class="muted">· {{ f.at | dt('%m/%d %I:%M %p') }}</span></div>{% endfor %}</div>{% endif %}
+  </aside>
+  {% endif %}
+</div>
+{% endblock %}

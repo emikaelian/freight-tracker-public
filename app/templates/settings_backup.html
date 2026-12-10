@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Backup · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+{# v5.3.0: nightly database backup to Google Drive (app/backup.py) - super admin only #}
+<meta name="ft-here" content="Backup">
+<div class="page-head ph48">
+  <div><a class="back-link" href="/settings#backup" data-back>‹ Settings</a><h1>Backup</h1>
+    <p class="ph-sub">The whole database, every night after {{ hour }}:00 AM, encrypted, to the backup folder in Google Drive</p></div>
+  <div class="head-right">
+    <form method="post" action="/settings/backup/now" class="inline"><button class="btn small primary" {{ 'disabled' if st.problems }}
+      title="Makes a backup right away (takes a few seconds to a minute)">Back up now</button></form>
+  </div>
+</div>
+
+<section class="card">
+  {% set lo = st.ok %}{% set lt = st.last %}
+  <div class="bk-status">
+    {% if lo.at and not st.stale %}<span class="tag s-done">Last backup ✓</span>
+    {% elif lo.at %}<span class="tag bad">No backup for over a day</span>
+    {% else %}<span class="tag warn">No backup yet</span>{% endif %}
+    {% if lo.at %}<strong>{{ lo.at[:16].replace('T', ' ') }}</strong> <span class="muted">· {{ '%.1f' | format((lo.size or 0) / 1e6) }} MB · {{ lo.name }}</span>{% endif %}
+  </div>
+  {% if lt.at and not lt.ok %}<p class="alert error" style="margin:10px 0 0">The last try ({{ lt.at[:16].replace('T', ' ') }}) failed: {{ lt.error }}</p>{% endif %}
+  {% if lt.prune_error %}<p class="small muted" style="margin:8px 0 0">Old copies weren't cleaned up: {{ lt.prune_error }}</p>{% endif %}
+  {% if lt.deleted %}<p class="small muted" style="margin:8px 0 0">Removed {{ lt.deleted | length }} backup{{ 's' if lt.deleted | length != 1 }} older than {{ keep_days }} days.</p>{% endif %}
+  {% if st.problems %}
+  <div class="alert warn" style="margin-top:10px"><strong>Before the first backup:</strong>
+    <ul style="margin:6px 0 0 18px;padding:0">{% for p in st.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h3>Settings</h3>
+  <form method="post" action="/settings/backup" class="bk-form">
+    <label>Backup folder (a Shared drive folder in the example.com Google account) — paste its address or ID
+      <input name="folder" value="{{ st.folder }}" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off"></label>
+    <label class="bk-check"><input type="checkbox" name="delete_old" value="1" {{ 'checked' if st.delete_old }}>
+      <span>Delete backups older than {{ keep_days }} days <span class="small muted">— only backup files this app made, only in that folder; the newest {{ keep_newest }} always stay.
+        Off: the app never deletes anything in Drive and you clear old copies by hand.</span></span></label>
+    <div class="inline-form"><button class="btn primary">Save</button>
+      <button class="btn" formaction="/settings/backup/check" {{ 'disabled' if st.problems }}>Check the folder</button></div>
+  </form>
+  <p class="small muted" style="margin:10px 0 0">Backup account: <strong>{{ st.account or 'no key yet' }}</strong> — share the backup folder with it as <strong>Content manager</strong>.</p>
+</section>
+
+<section class="card">
+  <h3>Backups in the folder</h3>
+  {% if files_err %}<p class="muted">{{ files_err }}</p>
+  {% elif files %}
+  <div class="table-scroll"><table class="bk-list f48">
+    <thead><tr><th>File</th><th>Made</th><th class="r">Size</th></tr></thead>
+    <tbody>{% for f in files %}<tr><td class="mono small">{{ f.name }}</td><td class="small">{{ f.createdTime[:16].replace('T', ' ') }} UTC</td>
+      <td class="r small">{{ '%.1f' | format((f.size | int) / 1e6) }} MB</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">None yet.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h3>Restoring a backup</h3>
+  <p class="small" style="margin:0">A backup can only be opened with <strong>BACKUP_PASSWORD</strong> from the server's .env — keep a copy of it
+    (and of the whole .env) somewhere safe, away from the server. The steps are in the README, "Restoring a backup".</p>
+</section>
+
+{% if st.history %}
+<section class="card">
+  <h3>Recent tries</h3>
+  <table class="bk-list f48"><tbody>{% for h in st.history[:10] %}
+    <tr><td class="small">{{ h.at[:16].replace('T', ' ') }}</td><td class="small muted">{{ h.by }}</td>
+      <td>{% if h.ok %}<span class="tag s-done">OK</span> <span class="small muted">{{ '%.1f' | format((h.size or 0) / 1e6) }} MB</span>{% else %}<span class="tag bad">Failed</span> <span class="small">{{ h.error }}</span>{% endif %}</td></tr>
+  {% endfor %}</tbody></table>
+</section>
+{% endif %}
+{% endblock %}

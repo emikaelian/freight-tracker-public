@@ -1,0 +1,27 @@
+{# v4.6: chat bubbles (Messages page and the load page). msgs = chat messages, oldest first #}
+{% for m in msgs %}
+<div class="cm {{ 'out' if m.direction == 'out' else 'in' }}{{ ' urgent' if m.urgent }}{{ ' failed' if not m.ok }}" data-id="{{ m.id }}">
+  <div class="cm-b">
+    {% if m.kind == 'voice' %}
+      {% if m.file_url %}<audio controls preload="none" src="{{ m.file_url }}"></audio>{% else %}🎤 Voice message (not downloaded){% endif %}
+      <span class="cm-meta">🎤 {{ m.duration_s or '?' }} s</span>
+      {% if m.body %}<span class="cm-t">{{ m.body }}</span>{% endif %}
+    {% elif m.kind == 'location' %}
+      <span class="cm-t">📍 {{ m.body or 'Location' }}</span>{% if m.maps %} <a href="{{ m.maps }}" target="_blank" rel="noopener">open map</a>{% endif %}
+    {% elif m.kind == 'bol' %}
+      <span class="cm-t">📄 Sent a BOL{% if m.bill_number %} · load {{ m.bill_number }}{% endif %}</span>
+      {% if m.bol_id %}<a href="/bols#bol-{{ m.bol_id }}">→ BOLs to review</a>{% else %}<span class="cm-meta">(checked)</span>{% endif %}
+      {% if m.body %}<span class="cm-t">{{ m.body }}</span>{% endif %}
+    {% elif m.file_url and m.is_image %}
+      <a href="{{ m.file_url }}" target="_blank" rel="noopener"><img class="cm-img" src="{{ m.file_url }}" alt="Photo from the driver" loading="lazy"></a>
+      {% if m.body %}<span class="cm-t">{{ m.body }}</span>{% endif %}
+    {% elif m.kind == 'file' %}
+      <span class="cm-t">📎 {% if m.file_url %}<a href="{{ m.file_url }}" target="_blank" rel="noopener">{{ m.file_name }}</a>{% else %}file (not downloaded){% endif %}</span>
+      {% if m.body %}<span class="cm-t">{{ m.body }}</span>{% endif %}
+    {% else %}
+      <span class="cm-t">{{ m.body }}</span>
+    {% endif %}
+    <span class="cm-meta">{% if m.urgent %}<b>urgent</b> · {% endif %}{% if m.kind == 'answer' %}tapped a button · {% endif %}{% if m.broadcast %}to several drivers · {% endif %}{{ m.at | dt('%a %I:%M %p') }}{% if m.direction == 'out' %} · {{ 'Delivered ✓' if m.ok else 'Not sent: ' ~ (m.error or '') }}{% endif %}{% if m.bill_number and not compact and m.kind != 'bol' %} · load {{ m.bill_number }}{% endif %}</span>
+  </div>
+</div>
+{% endfor %}

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}File activity · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/files"{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><a class="small" href="/settings">← Settings</a><h1>File activity</h1></div>
+  <form method="post" action="/files/reread" class="inline"
+        onsubmit="return confirm('Read every PDF that already has a load again ({{ counts.get('done', 0) }} files)? This fills in all stops, broker and truck numbers. It costs one Gemini call per PDF (cents in total). Loads you edited by hand are not changed.');">
+    <input type="hidden" name="driver" value="{{ sel_driver }}">
+    <button class="btn small" title="Use after the multi-stop update to fill in every stop on older loads">Re-read {{ 'this driver\'s' if sel_driver else 'all' }} PDFs</button>
+  </form>
+</div>
+
+<form class="filters card" method="get" action="/files">
+  <label>Driver
+    <select name="driver" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">
+      <option value="">All drivers</option>
+      {% if unassigned_folder %}<option value="none" {{ 'selected' if sel_driver == 'none' }}>Unassigned</option>{% endif %}
+      {% for d in drivers %}<option value="{{ d.id }}" {{ 'selected' if sel_driver == d.id|string }}>{{ d.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Status
+    <select name="status" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">
+      <option value="">All ({{ counts.values()|sum }})</option>
+      {% for s in ['done', 'pending', 'processing', 'failed', 'ignored'] %}
+        <option value="{{ s }}" {{ 'selected' if sel_status == s }}>{{ s|capitalize }} ({{ counts.get(s, 0) }})</option>
+      {% endfor %}
+    </select>
+  </label>
+</form>
+
+<div class="card table-wrap">
+  {% if files %}
+  <table>
+    <thead><tr><th>Driver</th><th>File</th><th>Uploaded</th><th>Status</th><th>Load</th><th></th></tr></thead>
+    <tbody>
+    {% for f in files %}
+      <tr>
+        <td><strong>{{ f.driver }}</strong></td>
+        <td><a href="{{ f.web_link }}" target="_blank" rel="noopener">{{ f.name }}</a>
+            {% if f.last_error %}<div class="muted small">{{ f.last_error }}</div>{% endif %}
+            {% if f.original_name and f.original_name != f.name %}<div class="muted small">was: {{ f.original_name }}</div>{% endif %}
+            {% if f.folder_id and f.folder_id == unassigned_folder %}<span class="tag">in Unassigned folder</span>{% endif %}
+            {% if f.target_folder_id and f.target_folder_id != f.folder_id %}<span class="tag">moving…</span>{% endif %}
+            {% if f.rename_note %}<span class="tag warn">rename {{ f.rename_note }}</span>{% endif %}
+            {% if f.drive_error %}<div class="tag bad">{{ f.drive_error }}</div>{% endif %}</td>
+        <td class="nowrap small">{{ f.uploaded_at | d('%m/%d/%Y %I:%M %p') }}</td>
+        <td><span class="tag s-{{ f.status }}">{{ f.status }}</span>{% if f.attempts > 1 %} <span class="muted small">×{{ f.attempts }}</span>{% endif %}</td>
+        <td>{% if f.load_id %}<a href="/loads/{{ f.load_id }}?next=/files">#{{ f.load_id }}</a>{% else %}—{% endif %}</td>
+        <td class="nowrap">
+          {% if f.status in ['failed', 'ignored', 'done'] %}
+          <form method="post" action="/files/{{ f.drive_file_id }}/retry" class="inline"><button class="btn small" title="Read this PDF again">{{ 'Re-read' if f.status == 'done' else 'Retry' }}</button></form>
+          {% endif %}
+          {% if f.status != 'ignored' %}
+          <form method="post" action="/files/{{ f.drive_file_id }}/ignore" class="inline"><button class="btn small">Ignore</button></form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">No files yet. Add drivers and their Drive folders on the Drivers page.</p>{% endif %}
+</div>
+{% endblock %}

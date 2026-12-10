@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Sign-in log · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/settings /settings/users /settings/roles /settings/log /settings/eld /settings/driver-app /settings/backup"{% endblock %}
+{% block content %}
+{# v5.0: super admin only - sign-ins, wrong tries, resets, user and role changes (kept 1 year) #}
+<div class="page-head ph48">
+  <div><h1>Sign-in log</h1>
+    <p class="ph-sub">Last 200 events · kept for 1 year</p></div>
+  <div class="head-right">
+    <nav class="seg"><a href="/settings/users">Users</a><a href="/settings/roles">Roles</a><a class="on" href="/settings/log">Sign-in log</a></nav>
+  </div>
+</div>
+<form method="get" action="/settings/log" class="inline-form card">
+  <label>Person <select name="user" data-autosubmit><option value="0">Everyone</option>
+    {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if user_f == u.id }}>{{ u.full_name or u.email or u.legacy_username }}</option>{% endfor %}</select></label>
+  <label>Show <select name="show" data-autosubmit><option value="">Everything</option>
+    <option value="problems" {{ 'selected' if show == 'problems' }}>Only wrong tries and locks</option></select></label>
+  <noscript><button class="btn small">Show</button></noscript>
+</form>
+<section class="card" style="padding:0;overflow-x:auto">
+<table class="log-tbl">
+  <thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th><th>From</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+  <tr class="{{ 'bad-row' if e.event in ('wrong_password', 'wrong_code', 'locked', 'unknown_email', 'too_many_tries', 'disabled_user', 'passkey_refused') }}">
+    <td class="small" style="white-space:nowrap">{{ e.at | dt('%m/%d %I:%M %p') }}</td>
+    <td>{{ e.user_name or e.user_email or e.email or '—' }}</td>
+    <td>{{ words.get(e.event, e.event) }}{% if e.by_user and e.by_user != e.user_id %} <span class="small muted">by {{ e.by_name or e.by_email }}</span>{% endif %}</td>
+    <td class="small muted">{{ e.detail or '' }}</td>
+    <td class="small muted">{{ e.ip or '' }}{% if e.agent %} · {{ e.agent | truncate(40) }}{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="5" class="empty">Nothing yet.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</section>
+{% endblock %}

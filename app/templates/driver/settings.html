@@ -1,0 +1,63 @@
+{% extends "driver/_base.html" %}
+{% block title %}Settings · Freight{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block main %}
+<section class="dapp-card">
+  <h2 class="dapp-h0">Me</h2>
+  <div class="dapp-line"><span>Name</span><strong>{{ drv.name }}</strong></div>
+  {% if drv.phone %}<div class="dapp-line"><span>Phone</span><strong>{{ drv.phone }}</strong></div>{% endif %}
+  {% if drv.email %}<div class="dapp-line"><span>Email</span><strong>{{ drv.email }}</strong></div>{% endif %}
+  {% if eq.truck %}<div class="dapp-line"><span>Truck</span><strong>{{ eq.truck }}</strong></div>{% endif %}
+  {% if eq.trailer %}<div class="dapp-line"><span>Trailer</span><strong>{{ eq.trailer }}</strong></div>{% endif %}
+  <p class="dapp-sub">Something wrong here? Tell dispatch - they keep this up to date.</p>
+</section>
+
+<section class="dapp-card">
+  <h2 class="dapp-h0">Face ID</h2>
+  {% for p in pks %}
+  <div class="dapp-line"><span>{{ p.device or 'Phone' }}<small class="dapp-sub"> · added {{ p.created_at | dt('%m/%d/%Y') }}</small></span>
+    {% if not view_as %}<form method="post" action="/d/settings/passkeys/{{ p.id }}/delete"><button class="dapp-link">Remove</button></form>{% endif %}</div>
+  {% else %}<p class="dapp-sub">No Face ID yet.</p>{% endfor %}
+  {% if not view_as %}
+  <button type="button" class="dapp-btn dapp-wide" data-passkey-add data-passkey-only hidden>Add Face ID on this phone</button>
+  <p class="auth-err" data-passkey-error hidden></p>
+  {% endif %}
+</section>
+
+{# v5.3.0 notifications - which part shows is decided on the phone (push.js): on / off / blocked / Home Screen / not possible #}
+<section class="dapp-card" id="push" data-push-reload>
+  <h2 class="dapp-h0">🔔 Notifications</h2>
+  <div data-push-state="off" hidden>
+    <p class="dapp-sub">Get a message on this phone when something needs you — even when the app is closed.</p>
+    {% if not view_as %}<button type="button" class="dapp-btn dapp-primary dapp-wide" data-push-turn-on>Turn on notifications</button>{% endif %}
+    <p class="dapp-sub">The phone will ask "Allow notifications?" — tap <strong>Allow</strong>.</p>
+  </div>
+  <div data-push-state="homescreen" hidden>
+    <div class="dapp-pushban"><strong>📲 Add the app to your Home Screen</strong> to get notifications.
+      <ol><li>Tap <strong>Share</strong> ⬆ at the bottom of Safari</li><li>Tap <strong>Add to Home Screen</strong></li>
+      <li>Open the app from the new icon and come back here</li></ol></div>
+  </div>
+  <div data-push-state="blocked" hidden>
+    <p class="dapp-sub">Notifications are blocked for this app. To turn them on:
+      {% if true %}<br><strong>iPhone:</strong> Settings → Notifications → Freight → Allow Notifications.
+      <br><strong>Android:</strong> hold the app icon → App info → Notifications → on.{% endif %}</p>
+  </div>
+  <div data-push-state="unsupported" hidden>
+    <p class="dapp-sub">This phone or browser can't get notifications from the app. On iPhone, update iOS and open the app
+      from the Home Screen icon.</p>
+  </div>
+  <div data-push-state="on" hidden>
+    <p class="dapp-sub"><strong class="dapp-ok">On ✓</strong> on this phone. Choose what you get:</p>
+    <form method="post" action="/d/settings/push" class="dapp-pushprefs">
+      {% for k, label in push_kinds.items() %}{% if push_company.get(k) %}
+      <label class="dapp-switch"><span>{{ label }}</span><input type="checkbox" name="{{ k }}" value="1" {{ 'checked' if push_prefs.get(k) }} {{ 'disabled' if view_as }} onchange="this.form.requestSubmit()"><i></i></label>
+      {% endif %}{% endfor %}
+    </form>
+    {% if not view_as %}<button type="button" class="dapp-btn dapp-wide" data-push-test>Send me a test</button>{% endif %}
+  </div>
+  <p class="dapp-sub" data-push-msg hidden></p>
+</section>
+
+{% if not view_as %}<a class="dapp-btn dapp-wide dapp-quiet" href="/logout">Sign out</a>{% endif %}
+<p class="dapp-sub dapp-center">Freight Tracker driver app · {{ version }}</p>
+{% endblock %}

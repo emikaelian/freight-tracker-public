@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% from "_macros.html" import combo, combo_options %}
+{% block title %}Edit load · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="{{ path }}"{% endblock %}
+{% block content %}
+{{ combo_options('drivers', pick_drivers) }}{{ combo_options('trailers', trailer_opts) }}{{ combo_options('trucks', truck_opts) }}
+<div class="page-head">
+  <h1>Edit load {{ load.bill_number or ('#' ~ load.id) }} <small>{{ load.driver }}</small></h1>
+  <a class="btn" href="{{ next }}">← Back</a>
+</div>
+
+{% if load.review_reasons %}
+<div class="flash warn"><strong>Needs review:</strong> {{ load.review_reasons | join(' · ') }}</div>
+{% endif %}
+
+<div class="split">
+<form class="card form nl-form" method="post" action="/loads/{{ load.id }}/edit">
+  <input type="hidden" name="next" value="{{ next }}">
+  <div class="grid2">
+    <div class="field-lbl">Driver <span class="muted small" style="font-weight:400">changing it moves the PDF to that driver's folder</span>
+      {{ combo('driver_id', 'drivers', 'Driver', 'Search driver…', extras=[('', '— Unassigned —', '')],
+               value=(load.driver_id if load.driver_id else ''),
+               current=((pick_drivers | selectattr('id', 'equalto', load.driver_id) | first) or {'main': load.driver, 'sub': ''}) if load.driver_id else none) }}
+    </div>
+    <label>Freight bill #<input name="bill_number" value="{{ load.bill_number or '' }}"></label>
+    <label>Broker<input name="broker_name" value="{{ load.broker_name or '' }}"></label>
+    <label>Weight (lbs)<input name="weight_lbs" inputmode="decimal" value="{{ load.weight_lbs if load.weight_lbs is not none else '' }}"></label>
+    <label>Rate (USD)<input name="rate_usd" inputmode="decimal" value="{{ load.rate_usd if load.rate_usd is not none else '' }}"></label>
+    <span></span>
+    <div class="field-lbl">Truck
+      {{ combo('truck_id', 'trucks', 'Truck', 'Search truck #…',
+               extras=[('', 'Automatic', "driver's truck on the pickup date" ~ (': ' ~ load.truck_number if load.truck_number and not load.truck_id else ''))],
+               value=(load.truck_id if load.truck_id else ''),
+               current=((truck_opts | selectattr('id', 'equalto', load.truck_id) | first) or {'main': load.truck_number, 'sub': ''}) if load.truck_id else none) }}
+    </div>
+    <div class="field-lbl">Trailer
+      {{ combo('trailer_id', 'trailers', 'Trailer', 'Search trailer # or place…',
+               extras=[('', 'Automatic', "driver's trailer on the pickup date" ~ (': ' ~ load.trailer_number if load.trailer_number and not load.trailer_id else ''))],
+               value=(load.trailer_id if load.trailer_id else ''),
+               current=((trailer_opts | selectattr('id', 'equalto', load.trailer_id) | first) or {'main': load.trailer_number, 'sub': ''}) if load.trailer_id else none) }}
+    </div>
+  </div>
+
+  {# v5.3.22: our own load (we are the broker) - the app makes its RC, BOLs and invoice from these #}
+  <input type="hidden" name="own_form" value="1">
+  <label class="check nl-own-sw"><input type="checkbox" name="own_load" value="1" {{ 'checked' if load.own_load }}>
+    <span><strong>Our own load - we are the broker</strong> <span class="small muted">the app makes the rate confirmation, a BOL for each drop and the invoice</span></span></label>
+  <div class="nl-own grid2 nl-own-box">
+    <label>Customer (bill to)<input name="cust_name" value="{{ load.cust_name or '' }}" autocomplete="off"></label>
+    <label>Customer phone<input name="cust_phone" value="{{ load.cust_phone or '' }}" inputmode="tel" autocomplete="off"></label>
+    <label class="nl-wide">Customer address<input name="cust_addr" value="{{ load.cust_addr or '' }}" autocomplete="off"></label>
+    <label>Commodity<input name="commodity" value="{{ load.commodity or '' }}"></label>
+    <label>Pieces / pallets<input name="pieces" value="{{ load.pieces or '' }}"></label>
+    <label>Equipment<input name="equipment" value="{{ load.equipment or '' }}" list="ed-equip"></label>
+    <label>Temperature<input name="temp_req" value="{{ load.temp_req or '' }}"></label>
+    <label class="nl-wide">Special instructions <span class="small muted">(printed on the RC and BOL)</span><textarea name="doc_note" rows="2" maxlength="1000">{{ load.doc_note or '' }}</textarea></label>
+    <datalist id="ed-equip"><option value="53' dry van"><option value="53' reefer"><option value="48' flatbed"><option value="Step deck"></datalist>
+  </div>
+
+  <h3 id="stops" style="margin:22px 0 8px">Stops <span class="muted small" style="font-weight:400">in driving order · leave a row empty to skip it</span></h3>
+  <div class="table-wrap">
+  <table class="stop-edit">
+    <thead><tr><th>#</th><th>Type</th><th>Location</th><th>Address</th><th>Date</th><th>Remove</th></tr></thead>
+    <tbody>
+    {% for st in stops %}{% set i = loop.index0 %}
+      <tr>
+        <td class="muted">{{ loop.index }}</td>
+        <td><select name="stop_kind_{{ i }}" aria-label="Stop {{ loop.index }} type">
+              <option value="pickup" {{ 'selected' if st.kind == 'pickup' }}>Pickup</option>
+              <option value="drop" {{ 'selected' if st.kind == 'drop' }}>Drop</option></select></td>
+        <td><input name="stop_name_{{ i }}" value="{{ st.location_name or '' }}" aria-label="Stop {{ loop.index }} location"></td>
+        <td><input name="stop_address_{{ i }}" value="{{ st.address or '' }}" aria-label="Stop {{ loop.index }} address" style="min-width:260px"></td>
+        <td><input type="date" name="stop_date_{{ i }}" value="{{ st.stop_date.isoformat() if st.stop_date else '' }}" aria-label="Stop {{ loop.index }} date">
+            <input type="hidden" name="stop_text_{{ i }}" value="{{ st.date_text or '' }}"></td>
+        <td style="text-align:center"><input type="checkbox" name="stop_remove_{{ i }}" aria-label="Remove stop {{ loop.index }}"></td>
+      </tr>
+      <tr class="st-trow"><td></td>
+        <td colspan="5"><span class="st-times"><span class="st-lbl">Time</span>
+            <input type="time" name="stop_time_{{ i }}" value="{{ st.appt_time.strftime('%H:%M') if st.appt_time else '' }}" aria-label="Stop {{ loop.index }} time (start)">
+            <span class="st-to">window ends</span>
+            <input type="date" name="stop_end_date_{{ i }}" value="{{ st.appt_end_date.isoformat() if st.appt_end_date else '' }}" aria-label="Stop {{ loop.index }} window ends (date, only if another day)" title="Only if the window ends on another day">
+            <input type="time" name="stop_end_{{ i }}" value="{{ st.appt_end.strftime('%H:%M') if st.appt_end else '' }}" aria-label="Stop {{ loop.index }} window ends (time)">
+            {% if st.date_text %}<span class="small muted st-printed">Printed: {{ st.date_text }}</span>{% endif %}</span>
+            <span class="st-times nl-own"><span class="st-lbl">PO / Ref #</span><input name="stop_po_{{ i }}" value="{{ st.po_ref or '' }}" aria-label="Stop {{ loop.index }} PO / Ref #">
+              <span class="st-lbl">Phone</span><input name="stop_phone_{{ i }}" value="{{ st.phone or '' }}" inputmode="tel" aria-label="Stop {{ loop.index }} phone"></span>
+            <input type="hidden" name="stop_kind_t_{{ i }}" value="{{ st.appt_kind or '' }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="small muted">Need more rows? Save, then edit again — two empty rows are always added at the end. Changing addresses recalculates the route.
+    Time: the stop's local time. Window ends: the end date only when the window ends on another day.</p>
+
+  <div class="actions">
+    <button class="btn primary">Save &amp; mark reviewed</button>
+    {% if load.edited %}<span class="muted">Edited by hand — the collector won't overwrite it.</span>{% endif %}
+  </div>
+</form>
+
+<aside class="card">
+  <h3>Source PDFs</h3>
+  {% for fl in files %}
+    <div class="src">
+      <a href="{{ fl.web_link }}" target="_blank" rel="noopener">{{ fl.name }}</a>
+      <div class="muted small">Uploaded {{ fl.uploaded_at | d('%m/%d/%Y %I:%M %p') }}</div>
+      {% if fl.pickup_date_text or fl.drop_date_text %}
+      <div class="small">As printed — pickup: <strong>{{ fl.pickup_date_text or '—' }}</strong>, drop: <strong>{{ fl.drop_date_text or '—' }}</strong></div>
+      {% endif %}
+    </div>
+  {% else %}
+    {% if not load.ratecon_file %}<p class="muted">No PDFs linked.</p>{% endif %}
+  {% endfor %}
+  {% if load.ratecon_file %}<div class="src"><a href="/loads/{{ load.id }}/ratecon" target="_blank" rel="noopener">{{ load.ratecon_name }}</a>
+    <div class="muted small">Kept in the app (attached by hand)</div></div>{% endif %}
+  <form method="post" action="/loads/{{ load.id }}/ratecon" enctype="multipart/form-data" class="nl-attach">
+    <label class="small">{{ 'Replace the rate con' if load.ratecon_file else 'Attach a rate con PDF' }} <span class="muted">(kept in the app, not in Drive)</span>
+      <input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
+    <button class="btn small">Attach</button>
+  </form>
+
+  <form method="post" action="/loads/{{ load.id }}/delete" onsubmit="return confirm('Delete this load? Its PDFs will be marked as ignored.');">
+    <input type="hidden" name="next" value="/">
+    <button class="btn danger small">Delete load</button>
+  </form>
+</aside>
+</div>
+{% endblock %}

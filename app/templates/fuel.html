@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kpis %}
+{% from "_money48.html" import fuel_days, adjust with context %}
+{% block title %}Fuel reports · Freight Tracker{% endblock %}
+{% block here %}{% if ck %}Fuel report{% else %}Fuel · week {{ week.no }}{% if sh %} · {{ sh.driver.name }}{% endif %}{% endif %}{% endblock %}
+{% block main_attrs %} data-soft="/settlements/fuel{{ (' ' ~ path) if path != '/settlements/fuel' }}"{% endblock %}
+{% block content %}
+{# v4.8 board BH. Week view: the drivers on the week's report and each one's fuel days / other charges. Report view (/settlements/fuel/<id>):
+   reading a new report - totals check, who's who, Put on the settlements. #}
+{% macro upload_btn(primary=True) -%}
+<details class="plus-menu">
+  <summary class="btn small {{ 'primary' if primary }}">⬆ Upload fuel report</summary>
+  <form method="post" action="/settlements/fuel" enctype="multipart/form-data" class="plus-pop right">
+    <strong>Choose the fuel report</strong>
+    <span class="small muted">The NASTC weekly statement PDF (a CSV / Excel export works too). Nothing goes on the checks until you press
+      <b>Put on the settlements</b>. The PDF isn't kept — only its lines, card numbers cut to the last 4.</span>
+    <input type="file" name="file" required accept="application/pdf,.pdf,.csv,.xlsx">
+    <div class="pp-acts"><button class="btn small primary">Read it</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+  </form>
+</details>
+{%- endmacro %}
+
+{% if not ck %}
+{% set rep = wv.report %}
+<div class="page-head ph48">
+  <div><h1>Fuel reports</h1>
+    <p class="ph-sub">{% if rep %}{{ rep.file_name or 'NASTC statement' }}{% if rep.period_start %} · {{ rep.period_start | d('%m/%d') }} – {{ rep.period_end | d('%m/%d') }}{% endif %} · put on the checks {{ rep.applied_at | dt('%a %I:%M %p') }}
+      {% else %}{{ week.label }} · no fuel report on the checks yet{% endif %}</p></div>
+  <div class="head-right">
+    <a class="small" href="{{ this_url }}">this pay week</a>
+    <span class="wk-nav"><a href="{{ prev_url }}" aria-label="Previous week">‹</a><span class="wk-l">week {{ week.no }}</span><a href="{{ next_url }}" aria-label="Next week">›</a></span>
+    {% if rep %}<a class="btn small" href="/settlements/fuel/{{ rep.id }}">The report</a>
+      <form method="post" action="/settlements/fuel/{{ rep.id }}/undo" class="inline"><button class="btn small" title="Takes off everything this report added (unpaid checks) and puts back the fuel lines it replaced">Undo this report</button></form>{% endif %}
+    {{ upload_btn() }}
+  </div>
+</div>
+{% for d_ in wv.drafts %}
+<p class="flash warn">⛽ <strong>{{ d_.file_name or 'A fuel report' }}</strong> is read but not on the checks yet — <a href="/settlements/fuel/{{ d_.id }}">check it and put it on the settlements →</a></p>
+{% endfor %}
+{{ kpis(cards) }}
+
+<div class="s48 money-only">
+  <aside class="card s48-list">
+    <span class="cap">Drivers on the report · week {{ week.no }}</span>
+    {% for g in wv.drivers %}
+    <a class="s48-drv {{ 'on' if drv == g.id }}" href="{{ url(driver=g.id) }}">
+      <span><strong>{{ g.name }}</strong><small>{% if g.units %}unit {{ g.units }} · {% endif %}{{ g.total | money }}</small></span>
+      {% if g.paid %}<span class="tag s-done">Paid</span>{% elif g.edited %}<span class="tag purple">Edited</span>{% else %}<span class="tag ok">✓</span>{% endif %}
+    </a>
+    {% else %}<p class="small muted" style="padding:0 8px">No fuel on this week's checks yet. ⬆ Upload fuel report (top right).</p>{% endfor %}
+    {% if wv.needs %}<a class="s48-drv" href="/settlements/fuel/{{ rep.id }}"><span><strong>Needs you</strong><small>{{ wv.needs | length }} line{{ 's' if wv.needs | length != 1 }} without a driver{% set us = wv.needs | map(attribute='unit') | select | unique | list %}{% if us %} (unit {{ us | join(', ') }}){% endif %}</small></span><span class="tag warn">To check</span></a>{% endif %}
+  </aside>
+
+  {% if sh %}
+  <section class="card s48-sheet">
+    <div class="sheet-head">
+      <div><h2>{{ sh.driver.name }}</h2>
+        <div class="small muted">{% if sh.unit %}unit {{ sh.unit }} · {% endif %}week {{ week.no }} · {{ week.pay_label }}{% if not sh.live %} · check marked paid{% endif %}</div></div>
+      <div class="sheet-btns"><a class="btn small" href="/settlements?week={{ week.start.isoformat() }}&driver={{ sh.driver.id }}">Open his check →</a></div>
+    </div>
+    <h3 class="sheet-h">Fuel from the report · one line a day</h3>
+    {{ fuel_days(sh, week, url() ~ '#fuel', others=drivers, open=True) }}
+    <div style="margin-top:22px">{{ adjust(sh, week, url() ~ '#adjust', deductions, title='Other charges, deductions & bonuses · go on his check', today=today) }}</div>
+  </section>
+  {% else %}
+  <section class="card s48-sheet"><p class="muted" style="margin:0">Pick a driver on the left.</p></section>
+  {% endif %}
+</div>
+
+{% else %}
+{# ---------------------------------------------------------------------------------- one report: reading it #}
+{% set r = ck.report %}
+<div class="page-head ph48">
+  <div><h1>Fuel report</h1>
+    <p class="ph-sub">{{ r.file_name or 'Fuel report' }}{% if r.period_start %} · {{ r.period_start | d('%a %m/%d') }} – {{ r.period_end | d('%a %m/%d') }}{% endif %}
+      {% for w in ck.weeks %} · week {{ w.isocalendar()[1] }}{% endfor %} · {{ ck.lines | length }} lines</p></div>
+  <div class="head-right">
+    <a class="small" href="/settlements/fuel?week={{ week.start.isoformat() }}">← Week {{ week.no }}</a>
+    {% if r.status == 'applied' %}<form method="post" action="/settlements/fuel/{{ r.id }}/undo" class="inline"><button class="btn small" title="Takes off everything this report added (unpaid checks) and puts back the fuel lines it replaced">Undo this report</button></form>{% endif %}
+    {{ upload_btn(False) }}
+  </div>
+</div>
+<p class="fuel-checks">
+  {% if not ck.summary %}<span class="tag warn">no totals found on the report to check against</span>
+  {% elif ck.diffs %}<span class="tag bad">⚠ doesn't add up to the report: {% for k, v in ck.diffs.items() %}{{ k }} {{ v[0] | money }} on the report, {{ v[1] | money }} read{{ ' · ' if not loop.last }}{% endfor %}</span>
+  {% else %}<span class="tag s-done">✓ totals match the report to the cent</span>{% endif %}
+  <span class="fuel-status tag {{ 's-done' if r.status == 'applied' else ('' if r.status == 'draft' else 'warn') }}">{{ {'draft': 'not on the checks yet', 'applied': 'on the settlements', 'undone': 'undone'}[r.status] }}</span>
+  {% if ck.totals.fees %}<span class="small muted">fees {{ ck.totals.fees | money }} (paid by the drivers)</span>{% endif %}
+</p>
+{{ kpis(cards) }}
+
+<div class="fuel-grid money-only">
+  <section class="card" style="padding:0;overflow:hidden">
+    <h3 class="bw-h">By driver <span class="small muted">· matched by unit # + date (who had that truck), the name on the card as a check</span></h3>
+    <form method="post" action="/settlements/fuel/{{ r.id }}/apply" id="fuel-apply">
+    <div class="table-scroll"><table class="sheet-table">
+      <thead><tr><th>Driver</th><th>Unit</th><th>Week</th><th class="r">Fuel (gross + fees)</th><th class="r">DEF</th><th class="r">Cash adv. + fee</th><th class="r">Discount back <span class="small">(dead head)</span></th><th>On his check</th></tr></thead>
+      <tbody>
+      {% for g in ck.groups %}
+        <tr>
+          <td><a href="/settlements/fuel?week={{ g.week.isoformat() }}&driver={{ g.driver_id }}"><strong>{{ g.driver }}</strong></a></td>
+          <td class="mono">{{ g.unit }}{% if g.by_name %} <span class="small muted" title="Nobody had that truck in the app - matched by the name on the card">by name</span>{% endif %}</td><td class="nowrap">{{ g.week | d('%m/%d') }}</td>
+          <td class="r nowrap">{{ g.fuel | money }}</td><td class="r nowrap">{{ g.def | money if g.def else '—' }}</td>
+          <td class="r nowrap">{{ g.cash | money if g.cash else '—' }}</td><td class="r nowrap ok-text">{{ g.disc | money }}</td>
+          <td>{% if g.state == 'done' %}<span class="tag s-done">✓ on his check</span>
+            {% elif g.state == 'paid' %}<span class="tag warn" title="Undo 'paid' on that check to add them">check marked paid — waits</span>
+            {% elif g.state == 'hand' %}<span class="small">{{ g.hand }} fuel line{{ 's' if g.hand != 1 }} typed by hand:</span>
+              <label class="check-inline"><input type="radio" name="mode_{{ g.driver_id }}" value="replace" checked> replace</label>
+              <label class="check-inline"><input type="radio" name="mode_{{ g.driver_id }}" value="keep"> keep both</label>
+            {% else %}<span class="tag">new lines</span>{% endif %}</td>
+        </tr>
+      {% else %}<tr><td colspan="8" class="muted">No line matched to a driver yet.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    </form>
+  </section>
+
+  <section class="card fuel-side">
+    <h3>Needs you ({{ ck.needs | length }}){% if ck.n_need_lines %} <span class="small muted">· {{ ck.n_need_lines }} line{{ 's' if ck.n_need_lines != 1 }}</span>{% endif %}</h3>
+    {% for n in ck.needs %}
+    <div class="fuel-need">
+      <span><b>Unit {{ n.unit or '—' }}</b>{% if n.name_prompt %} · card name "{{ n.name_prompt }}"{% endif %}</span>
+      <span class="small">{{ n.ids | length }} line{{ 's' if n.ids | length != 1 }} · {{ n.total | money }} · {% for d_ in n.days %}{{ d_ | d('%a %m/%d') }}{{ ', ' if not loop.last }}{% endfor %}</span>
+      <span class="small muted">{{ n.problem }}</span>
+      <form method="post" action="/settlements/fuel/{{ r.id }}/driver" class="inline-form">
+        {% for i in n.ids %}<input type="hidden" name="line_id" value="{{ i }}">{% endfor %}
+        {% for o in n.options %}<button class="btn small" name="driver_id" value="{{ o.id }}">{{ o.name }} <span class="muted">({{ o.why }})</span></button>{% endfor %}
+        <select name="driver_id" aria-label="Driver"><option value="">Pick the driver…</option>{% for d in ck.drivers %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select>
+        <button class="btn small">Save</button>
+      </form>
+    </div>
+    {% else %}<p class="small muted" style="margin:0">Every line has its driver.</p>{% endfor %}
+    {% if ck.skipped %}<p class="small muted">Skipped: {{ ck.skipped | length }} line{{ 's' if ck.skipped | length != 1 }} (payments, the company's account fee).</p>{% endif %}
+    {% if r.status != 'undone' %}
+    <button class="btn primary fuel-go" form="fuel-apply" {{ 'disabled' if not ck.n_ready }}>Put on the settlements{% if ck.n_ready %} · {{ ck.n_ready }} driver{{ 's' if ck.n_ready != 1 }}{% endif %}</button>
+    {% if ck.needs %}<p class="small muted" style="margin:0">Lines that still need you can be put on later — press it again after picking the driver.</p>{% endif %}
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+
+<details class="card fuel-history" style="margin-top:16px">
+  <summary><span class="cap">All reports</span> <span class="small muted">· {{ reports | length }}</span></summary>
+  {% if reports %}
+  <table class="tight small">
+    <thead><tr><th>Uploaded</th><th>Week</th><th>File</th><th class="r">Lines</th><th>Status</th></tr></thead>
+    <tbody>{% for x in reports %}
+      <tr><td class="nowrap">{{ x.uploaded_at | dt('%a %m/%d %I:%M %p') }}</td>
+        <td class="nowrap">{% if x.period_start %}{{ x.period_start | d('%m/%d') }}–{{ x.period_end | d('%m/%d') }}{% endif %}</td>
+        <td><a href="/settlements/fuel/{{ x.id }}">{{ x.file_name or ('#' ~ x.id) }}</a></td><td class="r">{{ x.n }}</td>
+        <td>{{ {'draft': 'not on the checks yet', 'applied': 'on the settlements', 'undone': 'undone'}[x.status] }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="small muted" style="margin:8px 0 0">None yet.</p>{% endif %}
+</details>
+<p class="phone-note card" style="padding:16px">Fuel reports are easier on a computer — open this page there.</p>
+{% endblock %}

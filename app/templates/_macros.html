@@ -1,0 +1,309 @@
+{# Shared pieces for the v4 pages. #}
+
+{# Opening tag of the part of a page that reloads itself when data changes. #}
+{% macro live_open(here, cls='', poll=False) -%}
+<div id="live" class="{{ cls }}" hx-get="{{ here }}" hx-trigger="refresh[ftIdle()] from:body{{ ', every 180s[ftIdle()]' if poll }}" hx-select="#live"
+     hx-swap="outerHTML" hx-select-oob="#nav-badges,#side-badges">
+{%- endmacro %}
+
+{# v5.4.3 (owner 11/30): OTR's broker check on a load (otrwatch.tag_of). quiet = a list: only problems (and no MC when OTR is set up) #}
+{% macro otr_tag(t, quiet=False, on=True) -%}
+{%- if t and (t.kind in ('call', 'not') or (t.kind == 'nomc' and on) or (not quiet and t.kind in ('approved', 'unknown', 'callok')) or (not quiet and on and t.kind == 'wait')) -%}
+<span class="tag otr-b {{ {'approved': 's-done', 'callok': 's-done', 'call': 'warn', 'not': 'bad'}.get(t.kind, '') }}" title="{{ t.title }}">{{ {'approved': '✓ ', 'callok': '✓ ', 'call': '⚠ ', 'not': '✕ '}.get(t.kind, '') }}{{ t.word }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro status_tag(status, driver_id=1) -%}
+{%- if driver_id is none %}<span class="st unassigned">Unassigned</span>
+{%- else %}<span class="st {{ status }}">{{ {'booked': 'Booked', 'loaded': 'Loaded', 'delivered': 'Delivered', 'old': 'Not tracked'}[status] }}</span>{% endif %}
+{%- endmacro %}
+
+{# Loaded / Delivered / Undo button. Works with or without JavaScript. #}
+{% macro status_button(load_id, action, primary, here, big=True, hx=True) -%}
+<form method="post" action="/loads/{{ load_id }}/status" {% if hx %}hx-post="/loads/{{ load_id }}/status" hx-swap="none"{% endif %} class="act">
+  <input type="hidden" name="status" value="{{ action }}"><input type="hidden" name="next" value="{{ here }}">
+  <button class="btn {{ 'big' if big else 'small' }} {{ 'primary' if primary }}">{{ {'loaded': 'Mark loaded', 'delivered': 'Mark delivered', 'booked': 'Undo'}[action] }}</button>
+</form>
+{%- endmacro %}
+
+{# Search picker: a button that opens a search box + list. The options come from a <template id="combo-{source}">
+   rendered once per page (combo_options); `empty` is the first choice (e.g. "Decide later", value ""). #}
+{% macro combo(name, source, label, placeholder='Search…', extras=[], required=False, pick_first=True, value=none, current=none, autosubmit=False, cls='') -%}
+{#- value / current: a preselected option (current = the option dict from the list, for its label) -#}
+{%- set first = extras[0] if extras and pick_first and value is none else none -%}
+{%- set ex_cur = (extras | selectattr(0, 'equalto', value) | first) if value is not none else none -%}
+<div class="combo {{ cls }}" data-combo data-source="{{ source }}" {% if required %}data-required="1"{% endif %} {% if autosubmit %}data-autosubmit="1"{% endif %}>
+  <input type="hidden" name="{{ name }}" value="{{ value if value is not none else (first[0] if first else '') }}">
+  <button type="button" class="combo-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="{{ label }}"{% if current %} title="{{ current.main }} {{ current.sub }}"{% endif %}>
+    <span class="combo-val">{% if current %}<strong>{{ current.main }}</strong> <span class="sub">{{ current.sub }}</span>{% elif ex_cur %}<strong>{{ ex_cur[1] }}</strong> <span class="sub">{{ ex_cur[2] }}</span>{% elif first %}<strong>{{ first[1] }}</strong> <span class="sub">{{ first[2] }}</span>{% else %}<span class="sub">{{ placeholder }}</span>{% endif %}</span>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
+  <div class="combo-pop" hidden>
+    <input type="search" class="combo-q" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}" autocomplete="off">
+    <div class="combo-list" role="listbox" aria-label="{{ label }}">
+      {% for x in extras %}<button type="button" role="option" class="combo-opt" data-value="{{ x[0] }}" data-search="{{ (x[1] ~ ' ' ~ x[2]) | lower }}" aria-selected="{{ 'true' if (first and loop.first) or (value is not none and x[0] == value) else 'false' }}"><span class="o-txt"><strong>{{ x[1] }}</strong><span class="sub">{{ x[2] }}</span></span></button>{% endfor %}
+      <p class="combo-none" hidden>Nothing matches</p>
+    </div>
+  </div>
+</div>
+{%- endmacro %}
+
+{# The option lists for the search pickers, once per page. #}
+{% macro combo_options(source, opts) -%}
+<template id="combo-{{ source }}">{% for o in opts %}<button type="button" role="option" class="combo-opt" data-value="{{ o.id }}" data-search="{{ (o.main ~ ' ' ~ o.sub ~ ' ' ~ (o.tag or '')) | lower }}" aria-selected="false"><span class="o-txt"><strong>{{ o.main }}</strong><span class="sub">{{ o.sub }}</span></span>{% if o.tag %}<span class="o-tag {{ o.tone }}">{{ o.tag }}</span>{% endif %}</button>{% endfor %}</template>
+{%- endmacro %}
+
+{# Details of one load (route with every stop, money & miles, links, status switch / driver picker, split).
+   Used under a Today row and under a Week-by-driver bar. A split load shows as two rows: leg 1 and leg 2. #}
+{% macro ev_panel(e, here, pick_drivers=[]) -%}
+  <div class="ev-panel">
+    <div class="ev-col">
+      <div class="ev-h">Route · <span class="mono">#{{ e.bill_number or e.id }}</span>{% if e.leg %} <span class="leg-tag">Leg {{ e.leg }} of 2</span>{% endif %}</div>
+      {% for st in e.stops_all %}
+      <div class="ev-stop"><span class="badge {{ st.kind }}">{{ st.label }}</span> <strong>{{ st.place }}</strong> <span class="sub">· {% if st.handoff %}{{ 'drop the loaded trailer' if st.kind == 'drop' else 'hook the loaded trailer' }} · {{ st.when.split(' · ')[0] }}{% else %}{{ st.when }}{% endif %}</span>{% if st.here %} <span class="here">← this row</span>{% endif %}</div>
+      {% else %}
+      <div><span class="badge pickup">P</span> <strong>{{ e.pu_place }}</strong> <span class="sub">· {{ e.pu_when }}</span></div>
+      <div><span class="badge drop">D</span> <strong>{{ e.dr_place }}</strong> <span class="sub">· {{ e.dr_when }}</span></div>
+      {% endfor %}
+      {% if e.leg %}<div class="sub">{% if e.leg == 1 %}Leg 2: {{ e.other_driver or 'no driver yet' }}{% else %}Leg 1: {{ e.other_driver }}{% endif %}</div>{% endif %}
+      {% if e.leg == 1 %}
+      <div class="empty-line"><span class="sub">Empty trailer at {{ e.split_handoff }}:</span> {% if e.empty_later %}<span class="tag-later">not decided yet</span>{% else %}<strong>{{ e.empty_text }}</strong>{% endif %}
+        {% if e.empty_editable %}<button type="button" class="linkish" data-reveal="et-{{ e.key }}">{{ 'Choose' if e.empty_later else 'Change' }}</button>{% endif %}</div>
+      {% if e.empty_editable %}
+      <form method="post" action="/loads/{{ e.id }}/split/empty" hx-post="/loads/{{ e.id }}/split/empty" hx-swap="none" class="empty-form" id="et-{{ e.key }}" hidden>
+        <input type="hidden" name="next" value="{{ here }}">
+        {{ combo('empty_trailer_id', 'trailers', 'Empty trailer at ' ~ e.split_handoff, 'Search trailer # or place…', extras=[('later', 'Decide later', 'pick it when he drops the load'), ('none', 'No trailer swap', 'leaves without taking a trailer')]) }}
+        <button class="btn primary">Save</button><button type="button" class="btn" data-reveal="et-{{ e.key }}">Cancel</button>
+      </form>
+      {% endif %}
+      {% endif %}
+      {% if e.alert %}<div class="alert-text">{{ e.alert }}{% if e.note %} · {{ e.note }}{% endif %}</div>{% elif e.note %}<div class="sub">{{ e.note }}</div>{% endif %}
+      {% if (e.eta and e.eta.sub) or e.hos %}<div class="ev-eld">{% if e.eta %}<div><span class="sub">ETA</span> <strong>{{ e.eta.text }}</strong>{% if e.eta.sub %} <span class="sub">· {{ e.eta.sub }}</span>{% endif %}</div>{% endif %}
+        {% if e.hos %}<div class="hos-mini {{ e.hos.level }}"><b class="lbl">Log:</b> {{ e.hos.log }} <span class="sub">· {{ e.hos.as_of }}</span></div>{% endif %}
+        {% for lv, w in e.hos_warn %}<div class="hos-warn {{ lv }}">⚠ {{ w }}</div>{% endfor %}</div>{% endif %}
+    </div>
+    <div class="ev-col">
+      <div class="ev-h">Money &amp; miles{% if e.leg %} <span class="sub">· whole load</span>{% endif %}</div>
+      <div><strong>{{ e.total_usd | money if e.total_usd else 'No rate' }}</strong>{% if e.route_miles %} · {{ e.route_miles | miles }} mi{% endif %}{% if e.rate_per_mile %} · {{ e.rate_per_mile | rpm }}/mi{% endif %}</div>
+      <div class="ev-links">
+        <a href="/loads/{{ e.id }}?next={{ here | urlencode }}">Open load page</a>
+        {% set o = e.pu_address or e.pu_place %}{% set d = e.dr_address or e.dr_place %}
+        {% if o and d and o != '—' and d != '—' and not e.leg %}<a href="https://www.google.com/maps/dir/?api=1&origin={{ o | urlencode }}&destination={{ d | urlencode }}&travelmode=driving" target="_blank" rel="noopener">Route in Google Maps</a>{% endif %}
+        {% if e.pdf_link %}<a href="{{ e.pdf_link }}" target="_blank" rel="noopener">PDF</a>{% endif %}
+      </div>
+    </div>
+    <div class="ev-col ev-act">
+      {% if e.driver_id %}
+        <div class="ev-h">Status</div>
+        <form method="post" action="{{ e.status_url }}" hx-post="{{ e.status_url }}" hx-swap="none" class="steps" role="group" aria-label="Status of load {{ e.bill_number or e.id }}{{ ' leg ' ~ e.leg if e.leg }}">
+          <input type="hidden" name="next" value="{{ here }}">
+          {% set order = ['booked', 'loaded', 'delivered'] %}{% set cur = order.index(e.status) if e.status in order else 0 %}
+          {% for k in order %}
+            {% if e.preloaded and e.status == 'booked' and k != 'booked' %}
+            <button type="button" data-reveal="pc-{{ e.key }}" class="step {{ k }}" aria-pressed="false">{{ k | capitalize }}</button>
+            {% elif e.empty_later and k == 'delivered' %}
+            <button type="button" data-reveal="dc-{{ e.key }}" class="step {{ k }}" aria-pressed="false">{{ k | capitalize }}</button>
+            {% else %}
+            <button name="status" value="{{ k }}" class="step {{ k }} {{ 'on' if loop.index0 == cur }} {{ 'done' if loop.index0 < cur }}" aria-pressed="{{ 'true' if loop.index0 == cur else 'false' }}">
+              {% if loop.index0 < cur %}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>{% endif %}{{ k | capitalize }}</button>
+            {% endif %}
+          {% endfor %}
+        </form>
+        {% if e.preloaded and e.status == 'booked' %}
+        <form method="post" action="{{ e.status_url }}" hx-post="{{ e.status_url }}" hx-swap="none" class="pickup-confirm" id="pc-{{ e.key }}" hidden>
+          <input type="hidden" name="status" value="loaded"><input type="hidden" name="next" value="{{ here }}">
+          <strong>Driver picked up trailer <span class="pre-trl">{{ e.preloaded_trailer_number }}</span></strong>
+          <label>Picked up on <input type="date" name="picked_up" value="{{ e.today_iso }}" required></label>
+          {% if e.cur_trailer_number and e.cur_trailer_number != e.preloaded_trailer_number %}
+          <span class="small">Old trailer <strong>{{ e.cur_trailer_number }}</strong> will be left at <strong>{{ e.pu_place }}</strong> ({{ 'the handoff' if e.leg else "this load's pickup" }}).</span>
+          {% endif %}
+          <span class="pc-actions"><button type="button" class="btn" data-reveal="pc-{{ e.key }}">Cancel</button><button class="btn primary">Confirm · Loaded</button></span>
+        </form>
+        {% endif %}
+        {% if e.empty_later %}
+        <form method="post" action="{{ e.status_url }}" hx-post="{{ e.status_url }}" hx-swap="none" class="pickup-confirm drop-confirm" id="dc-{{ e.key }}" hidden>
+          <input type="hidden" name="status" value="delivered"><input type="hidden" name="next" value="{{ here }}">
+          <strong>{{ e.driver }} dropped the loaded trailer at {{ e.split_handoff }}</strong>
+          <span class="small">Which empty trailer did he take there?</span>
+          {{ combo('empty_trailer_id', 'trailers', 'Empty trailer he took', 'Search trailer # or place…', extras=[('none', 'No trailer', 'he left without a trailer')], required=True, pick_first=False) }}
+          <span class="pc-actions"><button type="button" class="btn" data-reveal="dc-{{ e.key }}">Cancel</button><button class="btn primary">Confirm · Delivered</button></span>
+        </form>
+        {% endif %}
+        <span class="sub">{% if e.leg == 1 and e.status in ('booked', 'loaded') %}{{ {'booked': 'Click Loaded when the driver is loaded', 'loaded': 'Click Delivered when he drops it at ' ~ e.split_handoff}[e.status] }}{% else %}{{ {'booked': 'Click Loaded when the driver is loaded', 'loaded': 'Click Delivered when the load is dropped'}.get(e.status, 'Done · click a step to fix a mistake') }}{% endif %}</span>
+      {% else %}
+        <div class="ev-h nodriver">No driver yet</div>
+        <form method="post" action="{{ e.assign_url }}" hx-post="{{ e.assign_url }}" hx-swap="none" class="assign">
+          <input type="hidden" name="next" value="{{ here }}">
+          {{ combo('driver_id', 'drivers', 'Driver for ' ~ ('leg 2 of ' if e.leg else '') ~ 'load ' ~ (e.bill_number or e.id), 'Search driver…', required=True) }}
+          <button class="btn primary">Assign</button>
+        </form>
+        <span class="sub">Drivers who need a load are listed first{% if e.leg == 2 %} · he hooks {{ e.preloaded_trailer_number or 'the loaded trailer' }} at {{ e.split_handoff }}{% endif %}</span>
+      {% endif %}
+      {# v5.3.18 (owner): no ✉ Gmail in the opened load - it's the round ✉ on the row #}
+      {% if e.can_split %}<div class="ev-btns">
+        <button type="button" class="btn split-btn" data-reveal="sp-{{ e.key }}" aria-controls="sp-{{ e.key }}">Split</button>
+      </div>{% endif %}
+      {% if not e.can_split and e.leg %}
+        {% if e.leg2_moving %}
+        <span class="sub">Leg 2 is picked up · set it back to Booked to undo the split</span>
+        {% else %}
+        <form method="post" action="/loads/{{ e.id }}/unsplit" hx-post="/loads/{{ e.id }}/unsplit" hx-swap="none" class="unsplit">
+          <input type="hidden" name="next" value="{{ here }}">
+          <button class="btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Undo split</button>
+          <span class="sub">Joins both legs back into one load for {{ e.driver if e.leg == 1 else e.other_driver }}</span>
+        </form>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% if e.can_split %}
+    <form method="post" action="/loads/{{ e.id }}/split" hx-post="/loads/{{ e.id }}/split" hx-swap="none" class="split-form" id="sp-{{ e.key }}" hidden>
+      <input type="hidden" name="next" value="{{ here }}">
+      <div class="sf-head">
+        <strong>Split {{ e.route }} into 2 legs</strong>
+        <span class="sub">The loaded trailer stays at the handoff until leg 2 picks it up.</span>
+      </div>
+      <div class="sf-grid">
+        <label class="sf-field">Handoff place<input name="handoff" value="YARD" placeholder="YARD or city" required></label>
+        <div class="sf-field" role="radiogroup" aria-label="Dropped there on"><span>Dropped there on</span>
+          <div class="day-pills">{% for d in e.split_days %}<label class="day-pill"><input type="radio" name="handoff_date" value="{{ d.isoformat() }}" {{ 'checked' if loop.index0 == e.split_default }} required><span>{{ d.strftime('%a %m/%d') }}</span></label>{% endfor %}</div>
+        </div>
+        <div class="sf-field"><span>{{ (e.driver or '').split(' ')[0].split('/')[0] }} takes empty trailer there</span>
+          {{ combo('empty_trailer_id', 'trailers', 'Empty trailer leg 1 takes at the handoff', 'Search trailer # or place…', extras=[('later', 'Decide later', 'pick it when he drops the load'), ('none', 'No trailer swap', 'leaves without taking a trailer')]) }}</div>
+        <div class="sf-field"><span>Leg 2 driver</span>
+          {{ combo('leg2_driver_id', 'drivers', 'Driver for leg 2', 'Search driver…', extras=[('', 'Decide later', 'shows as Unassigned')]) }}</div>
+      </div>
+      <div class="sf-actions"><button type="button" class="btn" data-reveal="sp-{{ e.key }}">Cancel</button><button class="btn split-go">Split</button></div>
+    </form>
+    {% endif %}
+  </div>
+{%- endmacro %}
+
+{# One load on the Today / week pages: a slim line that opens (click) to show details and the status switch.
+   One load shows in one place: Booked on its pickup day, Loaded / Delivered on its drop day. #}
+{% macro ev_row(e, here, show_day=False, pick_drivers=[], sa='') -%}
+<details class="ev {{ e.kind }} {{ 'problem' if e.problem }} {{ 'eta-late' if e.eta and e.eta.cls == 'late' }} {{ e.status }}" id="ev-{{ e.key }}" data-key="ev-{{ e.key }}" data-sig="{{ e.status }}{{ e.problem }}{{ e.driver_id }}{{ e.leg }}">
+  <summary>
+    {% if sa %}<span class="sa-pick">{% if e.send and e.send.can %}<input type="checkbox" form="{{ sa }}" name="load_id" value="{{ e.id }}" class="sa-box" data-todo="{{ '1' if e.send.todo }}" aria-label="Send load {{ e.bill_number or e.id }} to {{ e.driver }}">{% elif e.send %}<span class="sa-why" title="Can't send: {{ e.send.why }}">—</span>{% endif %}</span>{% endif %}
+    <span class="kind {{ e.kind }}">{{ 'PICKUP' if e.kind == 'pickup' else 'DROP' }}</span>
+    <span class="when" title="{% if show_day and not e.drop_day %}{{ e.day.strftime('%a') }} {% endif %}{{ e.time_label }}"><strong>{% if show_day and not e.drop_day %}{{ e.day.strftime('%a') }} {% endif %}{{ e.time_label }}</strong></span>
+    <span class="who">{% if e.driver_id %}<a class="drv" href="/drivers/{{ e.driver_id }}" title="Open {{ e.driver }}'s page">{{ e.driver }}</a>{% else %}<strong class="nodriver">No driver</strong>{% endif %}</span>
+    <span class="equip" title="Truck / trailer">{{ e.truck_number or '—' }} / {% if e.preloaded %}<span class="pre-trl" title="{{ 'Loaded trailer waiting at ' ~ e.split_handoff if e.leg else 'Preloaded trailer' }}">{{ e.preloaded_trailer_number if e.leg else (e.trailer_number or e.preloaded_trailer_number) }}</span>{% else %}{{ e.trailer_number or '—' }}{% endif %}</span>
+    <span class="place"><strong title="{{ e.place }}">{{ e.place }}</strong>{% if e.more_tag %}<span class="more {{ e.kind }}">{{ e.more_tag }}</span>{% endif %}{% if e.leg %}<span class="leg-tag">Leg {{ e.leg }}/2</span>{% endif %}</span>
+    <span class="eta-cell">{% if e.eta %}<a class="eta-pill {{ e.eta.cls }}" href="/loads/{{ e.id }}#eld" title="ETA from the ELD — open the load's ELD card">{{ e.eta.text }}</a>{% if e.eta.sub %}<span class="eta-sub">{{ e.eta.sub }}</span>{% endif %}{% endif %}{% if e.hos %}<span class="hos-mini {{ e.hos.level }}" title="Driver's log (Sharp ELD): {{ e.hos.text }} · {{ e.hos.as_of }}"><b class="lbl">Log:</b> {{ e.hos.log }}{% for lv, w in e.hos_warn %} · <span class="hos-warn-in {{ lv }}">⚠ {{ w | replace('Logged in on truck', 'on truck') }}</span>{% endfor %}</span>{% endif %}{% if e.hos_warn %}<span class="row-warn {{ e.hos_warn[0][0] }}" title="{{ e.hos_warn | map(attribute=1) | join(' · ') }}">⚠</span>{% endif %}</span>
+    <span class="tags">
+      {% if e.send and e.send.sending %}<span class="sa-sent sa-going" data-sa-load="{{ e.id }}">📨 sending…</span>
+      {% elif e.send and e.send.failed and e.status == 'booked' %}<span class="sa-sent sa-chg" title="{{ e.send.failed }}">📨 failed</span>
+      {% elif e.send and e.send.sent and e.status == 'booked' %}<span class="sa-sent {{ 'sa-chg' if e.send.changed }}" title="{{ ('Sent ' ~ e.send.at ~ ' - ' ~ e.send.changed ~ ' since, send again') if e.send.changed else ('Sent to the driver ' ~ e.send.at) }}">📨 {{ 'changed' if e.send.changed else '✓ ' ~ e.send.at }}</span>{% endif %}
+      {% if sa and e.send and not e.send.can and e.status == 'booked' %}<span class="sa-cant">{{ e.send.why }}</span>{% endif %}
+      {% if e.problem %}<span class="late">{{ 'Not loaded' if e.kind == 'pickup' else 'Not delivered' }}</span>{% endif %}
+      {# v5.3.18 (owner): round ✉ = the load's emails in Gmail without opening the row; computer: ✉ then status, phone: status then ✉ #}
+      {% set gm = gmail_url(e.bill_number, e.customer_ref) %}{% if gm %}<a class="ev-gm" href="{{ gm }}" target="_blank" rel="noopener" title="Emails about {{ e.bill_number }} in Gmail" aria-label="Emails about {{ e.bill_number }} in Gmail">✉</a>{% endif %}
+      <span class="ev-st">{{ status_tag(e.status, 1) }}</span>
+    </span>
+    <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </summary>
+  {{ ev_panel(e, here, pick_drivers) }}
+</details>
+{%- endmacro %}
+
+{% macro maps_route_url(stops) -%}
+{%- set addrs = stops | selectattr('address') | map('fulladdr') | list -%}
+{%- if addrs|length >= 2 -%}
+https://www.google.com/maps/dir/?api=1&origin={{ addrs[0] | urlencode }}&destination={{ addrs[-1] | urlencode }}{% if addrs|length > 2 %}&waypoints={{ addrs[1:-1] | join('|') | urlencode }}{% endif %}&travelmode=driving
+{%- endif -%}
+{%- endmacro %}
+
+
+{# v4.2.5: "is away" form (vacation, home time...). Opened from the ⋯ on Week by driver or from the driver page. #}
+{% macro away_form(did, name, here, today_iso, away=none, fid='') -%}
+<form method="post" action="/drivers/{{ did }}/away" hx-post="/drivers/{{ did }}/away" hx-swap="none" class="away-form" id="{{ fid or ('aw-' ~ did) }}" hidden>
+  <input type="hidden" name="next" value="{{ here }}">
+  <strong>{{ name }} is away</strong>
+  <div class="aw-dates">
+    <label>From<input type="date" name="start_date" value="{{ away.start_date.isoformat() if away else today_iso }}" required></label>
+    <label>Back on<input type="date" name="back_on" value="{{ away.back_on.isoformat() if away and away.back_on else '' }}"></label>
+  </div>
+  <label class="aw-check"><input type="checkbox" name="not_sure" value="1" {{ 'checked' if away and not away.back_on }}> Not sure when he's back</label>
+  <div class="aw-reasons" role="radiogroup" aria-label="Why (optional)"><span>Why (optional)</span>
+    <div>{% for r in ['Vacation', 'Home time', 'Truck in shop', 'Other'] %}<label class="day-pill"><input type="radio" name="reason" value="{{ r }}" {{ 'checked' if (away and away.reason == r) or (not away and loop.first) }}><span>{{ r }}</span></label>{% endfor %}</div>
+  </div>
+  <span class="small muted">Hidden from the board while away and listed last in the driver pickers. His Drive folder keeps syncing. It ends by itself.</span>
+  <span class="pc-actions"><button type="button" class="btn" data-reveal="{{ fid or ('aw-' ~ did) }}">Cancel</button><button class="btn primary">Save</button></span>
+</form>
+{%- endmacro %}
+
+
+{# v4.3: one preload's panel on the Preloads tab (trailer, driver, status). Opened by clicking its card. #}
+{% macro pre_panel(k, here, sel) -%}
+<section class="card pre-panel" data-pre-panel="{{ k.key }}" {% if sel != k.key %}hidden{% endif %} aria-label="Preload {{ k.bill_number or k.id }}">
+  <div class="pp-info">
+    <strong class="pp-title"><span class="mono">{{ k.bill_number or ('#' ~ k.id) }}</span> · {{ k.pu_place }} → {{ k.dr_place }}</strong>
+    <span class="sub">Loads at the shipper: {{ k.pu_when }}</span>
+    <span class="sub">Delivers: {{ k.dr_when }}</span>
+    {% if k.hook and k.state != 'hooked' %}<span class="sub">{{ k.drv }} hooks it {{ k.hook.strftime('%a %m/%d') }}, after his earlier drop</span>{% endif %}
+    <span class="pp-links"><a href="/loads/{{ k.id }}">Open load page →</a>
+      <form method="post" action="/loads/{{ k.id }}/preload/mark" hx-post="/loads/{{ k.id }}/preload/mark" hx-swap="none" class="inline"><input type="hidden" name="on" value="0"><input type="hidden" name="next" value="{{ here }}"><button class="linkish small">Not a preload</button></form></span>
+  </div>
+  <form method="post" action="/loads/{{ k.id }}/preload" hx-post="/loads/{{ k.id }}/preload" hx-swap="none" class="pp-field">
+    <input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="keep" value="1">
+    <span class="pp-label">Trailer</span>
+    {{ combo('trailer_id', 'pretrailers', 'Trailer for ' ~ (k.bill_number or k.id), 'Search trailer # or place…',
+             extras=[('', 'No trailer yet', 'decide later')], value=(k.preloaded_trailer_id if k.preloaded_trailer_id else ''),
+             current=({'main': k.trailer, 'sub': 'on this load'} if k.trailer else none), autosubmit=True) }}
+    <span class="small muted">Empty trailers at the shipper first, then the ones in our yard.</span>
+    <noscript><button class="btn small">Save</button></noscript>
+  </form>
+  <form method="post" action="/loads/{{ k.id }}/assign" hx-post="/loads/{{ k.id }}/assign" hx-swap="none" class="pp-field">
+    <input type="hidden" name="next" value="{{ here }}">
+    <span class="pp-label">Driver who hooks it</span>
+    {{ combo('driver_id', 'drivers', 'Driver for ' ~ (k.bill_number or k.id), 'Search driver…', required=True,
+             value=(k.driver_id if k.driver_id else none), current=({'main': k.drv, 'sub': 'on this load'} if k.drv else none), autosubmit=True) }}
+    <span class="small muted">{{ 'Can stay empty — decide later.' if not k.drv else 'Picking another driver moves the load to him.' }}</span>
+    <noscript><button class="btn small">Save</button></noscript>
+  </form>
+  <div class="pp-field">
+    <span class="pp-label">Status</span>
+    <div class="seg pp-seg" role="group" aria-label="Preload status">
+      {% for s_, lab in [('scheduled', 'Scheduled'), ('yard', 'Loaded · in yard'), ('hooked', 'Hooked')] %}
+      <form method="post" action="/loads/{{ k.id }}/preload/state" hx-post="/loads/{{ k.id }}/preload/state" hx-swap="none" class="inline">
+        <input type="hidden" name="state" value="{{ s_ }}"><input type="hidden" name="next" value="{{ here }}">
+        <button class="{{ 'on' if k.state == s_ }}" aria-pressed="{{ 'true' if k.state == s_ else 'false' }}" {% if s_ == 'hooked' and not k.drv %}disabled title="Pick the driver first"{% endif %}>{{ lab }}</button>
+      </form>
+      {% endfor %}
+    </div>
+    <span class="small muted">In yard = the shipper loaded our trailer, it waits. Hooked = a driver took it (the load is Loaded).</span>
+  </div>
+</section>
+{%- endmacro %}
+
+{# v4.5.2: where a BOL's copy in the BOL Drive account is #}
+{% macro drive_tag(b, retry_next=None) -%}
+{%- set dv = b.drive -%}
+{%- if dv -%}
+  {%- if dv.state == 'copied' -%}<a class="drv-tag copied" href="{{ dv.link }}" target="_blank" rel="noopener" title="Open the copy in Drive">In Drive ✓</a>
+  {%- elif dv.state == 'still' -%}<a class="drv-tag still" href="{{ dv.link }}" target="_blank" rel="noopener" title="The app never deletes in Drive - open it to delete it yourself if you want">Still in Drive</a>
+  {%- elif dv.state == 'waiting' -%}<span class="drv-tag waiting" title="Copied by the messenger within a minute">Drive: waiting</span>
+  {%- else -%}<span class="drv-tag failing" title="{{ dv.error }}">Drive: {{ 'not copied' if dv.gave_up else 'not copied (retrying)' }}</span>
+    {%- if retry_next %}<form method="post" action="/bols/{{ b.id }}/drive-retry" class="inline"><input type="hidden" name="next" value="{{ retry_next }}"><button class="btn tiny" title="{{ dv.error }}">Retry</button></form>{% endif -%}
+  {%- endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+
+{# v4.8: the number cards with a small trend line (app/kpi.py builds them) #}
+{% macro kpis(cards) -%}
+<div class="kpis no-print">{% for k in cards %}
+  {% if k.href %}<a class="kpi" href="{{ k.href }}">{% else %}<div class="kpi">{% endif %}
+    <div class="k-txt"><div class="k-l">{{ k.l }}</div><div class="k-v">{{ k.v }}{% if k.d %}<span class="k-d {{ k.dc }}">{{ k.d }}</span>{% endif %}</div>{% if k.s %}<div class="k-s">{{ k.s }}</div>{% endif %}</div>
+    {% if k.pts %}<svg width="100" height="34" viewBox="0 0 100 34" aria-hidden="true"><polyline points="{{ k.pts }}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>{% endif %}
+  {% if k.href %}</a>{% else %}</div>{% endif %}
+{% endfor %}</div>
+{%- endmacro %}
+
+{# v4.8: page title row - title, a grey line under it, buttons on the right (caller) #}
+{% macro head(title, sub='') -%}
+<div class="page-head ph48">
+  <div><h1>{{ title }}</h1>{% if sub %}<p class="ph-sub">{{ sub }}</p>{% endif %}</div>
+  <div class="head-right">{{ caller() if caller else '' }}</div>
+</div>
+{%- endmacro %}

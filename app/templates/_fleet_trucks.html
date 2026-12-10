@@ -1,0 +1,102 @@
+{# v5.3.23 (owner 11/18): one line per truck + ⋮ (Edit · History · Retire / Bring back · Delete), filter + search #}
+{% include "_fleet_bar.html" %}
+<section class="card table-wrap fl-table" style="padding:0;margin-bottom:14px">
+  <table id="fl-trucks">
+    <thead><tr><th>Unit #</th><th>Vehicle</th><th class="fl-ph-off">Plate</th><th class="r fl-ph-off">MPG</th><th>Driver now</th><th class="r fl-ph-off">Loads</th><th></th></tr></thead>
+    <tbody>
+    {% for t in units %}{% set u = t.use %}{% set h = uhist.get(t.id, []) %}
+      <tr class="fl-row{{ ' inactive' if not t.active }}" id="truck-{{ t.id }}" data-key="tk-{{ t.id }}"
+          data-q="{{ [t.unit_number, t.vin, t.plate, t.driver, t.make, t.model, t.year] | select | join(' ') | lower }}">
+        <td><strong class="mono">{{ t.unit_number }}</strong>
+          {% if not t.active %} <span class="tag">retired</span>{% elif t.park_reason %} <span class="tag warn" title="{{ ('since ' ~ t.park_since.strftime('%m/%d')) if t.park_since }}">Parked · {{ t.park_reason }}{% if t.park_until %} until {{ t.park_until | d('%m/%d') }}{% endif %}</span>{% endif %}</td>
+        <td>{{ [t.year, t.make, t.model] | select | join(' ') or '—' }}{% if t.vin %}<div class="small muted mono fl-ph-off">{{ t.vin }}</div>{% endif %}</td>
+        <td class="fl-ph-off">{{ t.plate or '—' }}</td>
+        <td class="r fl-ph-off">{% if t.mpg %}{{ t.mpg | float | round(1) }}{% else %}<span class="muted" title="the default MPG (Settings)">{{ settings.default_mpg }}</span>{% endif %}</td>
+        <td>{% if t.driver %}<a href="/drivers/{{ t.driver_id }}">{{ t.driver }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="r small fl-ph-off">{% if u.n_loads %}{{ u.n_loads }}<div class="muted">last {{ u.last | d('%m/%d') }}</div>{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td class="r"><details class="row-menu"><summary class="dots" aria-label="Actions for truck {{ t.unit_number }}">⋮</summary><div class="row-menu-pop">
+          <button type="button" data-panel="tp-{{ t.id }}" data-show="edit">✎ Edit</button>
+          <button type="button" data-panel="tp-{{ t.id }}" data-show="hist">History{% if h %} · {{ h | length }}{% endif %}</button>
+          {% if t.driver %}<a href="/drivers/{{ t.driver_id }}">{{ t.driver }}'s page</a>{% endif %}
+          <hr>
+          {% if t.active %}
+          {% if u.used %}<button type="button" data-panel="tp-{{ t.id }}" data-show="retire">Retire…</button>{% endif %}
+          {% else %}
+          <form method="post" action="/trucks/{{ t.id }}/retire"><input type="hidden" name="action" value="back"><input type="hidden" name="show" value="{{ show }}"><button>↩ Bring back</button></form>
+          {% endif %}
+          {% if not u.used or is_super %}<button type="button" class="bad-text" data-panel="tp-{{ t.id }}" data-show="del">🗑 Delete…</button>{% endif %}
+        </div></details></td>
+      </tr>
+      <tr class="row-panel fl-panel" id="tp-{{ t.id }}" hidden><td colspan="7">
+        <form method="post" action="/trucks/{{ t.id }}" class="inline-form" data-part="edit" id="truck-form-{{ t.id }}">
+          <input type="hidden" name="show" value="{{ show }}">
+          <label>Unit #<input name="unit_number" value="{{ t.unit_number }}" required style="width:100px"></label>
+          <label>VIN<input name="vin" value="{{ t.vin or '' }}" class="mono" maxlength="17" placeholder="17 characters" style="min-width:200px"></label>
+          <label>Plate<input name="plate" value="{{ t.plate or '' }}" style="width:110px"></label>
+          <label>Year<input name="year" value="{{ t.year or '' }}" inputmode="numeric" maxlength="4" style="width:70px"></label>
+          <label>Make<input name="make" value="{{ t.make or '' }}" style="width:130px"></label>
+          <label>Model<input name="model" value="{{ t.model or '' }}" style="width:130px"></label>
+          <label>MPG<input name="mpg" value="{{ t.mpg or '' }}" placeholder="{{ settings.default_mpg }}" inputmode="decimal" style="width:70px"></label>
+          <label class="fl-wide">Notes<input name="notes" value="{{ t.notes or '' }}"></label>
+          <button class="btn small primary">Save</button>
+          <button type="button" class="btn small" data-panel="tp-{{ t.id }}" data-show="edit">Cancel</button>
+          <span class="hint">A new VIN fills in year / make / model by itself.</span>
+        </form>
+        <div data-part="hist" id="tkh-{{ t.id }}">
+          {% if h %}
+          <table class="tight trl-hist">
+            <thead><tr><th>Driver</th><th>From</th><th>To</th><th class="r">Days</th></tr></thead>
+            <tbody>{% for a in h %}
+              <tr><td><a href="/drivers/{{ a.driver_id }}">{{ a.driver }}</a>{% if a.now %} <span class="tag s-done">now</span>{% endif %}</td>
+                <td class="nowrap">{{ a.start_date | d('%a %m/%d/%Y') }}</td><td class="nowrap">{{ a.end_date | d('%a %m/%d/%Y') if a.end_date else '—' }}</td>
+                <td class="r">{{ a.days }}</td></tr>
+            {% endfor %}</tbody>
+          </table>
+          {% else %}<p class="small muted" style="margin:0">No driver has had it in the app yet.</p>{% endif %}
+        </div>
+        {% if t.active and u.used %}
+        <form method="post" action="/trucks/{{ t.id }}/retire" class="fl-confirm" data-part="retire">
+          <input type="hidden" name="action" value="retire"><input type="hidden" name="show" value="{{ show }}">
+          <p><strong>Retire truck {{ t.unit_number }}?</strong> It leaves this list and the truck dropdowns. Its history stays ({{ u.used_text }}) - you can bring it back from <em>Retired</em>.
+            {% if t.driver %}<br><span class="warn-text">{{ t.driver }} still has it - give him another truck on <a href="/drivers/{{ t.driver_id }}">his page</a>.</span>{% endif %}</p>
+          <button class="btn small primary">Retire truck {{ t.unit_number }}</button>
+          <button type="button" class="btn small" data-panel="tp-{{ t.id }}" data-show="retire">Cancel</button>
+        </form>
+        {% endif %}
+        {% if not u.used or is_super %}
+        <form method="post" action="/trucks/{{ t.id }}/delete" class="fl-confirm" data-part="del"
+              {% if u.used %}onsubmit="return confirm('Delete truck {{ t.unit_number }} and its driver history for good? This can\'t be undone.')"{% endif %}>
+          <input type="hidden" name="show" value="{{ show }}">
+          {% if not u.used %}
+          <p><strong>Delete truck {{ t.unit_number }}?</strong> It was never used - no loads, no drivers, no ELD data. Good for a typo or a duplicate.</p>
+          <button class="btn small danger">Delete truck {{ t.unit_number }}</button>
+          {% else %}
+          <input type="hidden" name="anyway" value="1">
+          <p><strong>Truck {{ t.unit_number }} was used:</strong> {{ u.used_text }}. {% if t.active %}Usually <em>Retire</em> is the right thing - the history stays.{% endif %}
+            <br><span class="warn-text">Delete anyway (super admin) erases it with its driver history: who drove it and when goes away
+              (fuel is matched by that), loads lose the link to this truck{% if t.driver %}, and {{ t.driver }} is left without a truck{% endif %}. This can't be undone.</span></p>
+          <button class="btn small danger">Delete anyway</button>
+          {% endif %}
+          <button type="button" class="btn small" data-panel="tp-{{ t.id }}" data-show="del">Cancel</button>
+        </form>
+        {% endif %}
+      </td></tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">{% if show == 'active' %}No trucks yet. Add one below.{% else %}No {{ show }} trucks.{% endif %}</td></tr>
+    {% endfor %}
+      <tr class="fl-none" hidden><td colspan="7" class="muted">No truck matches the search.</td></tr>
+    </tbody>
+  </table>
+  <form method="post" action="/trucks" class="inline-form" style="padding:14px 16px;border-top:1px solid var(--line)">
+    <label>Unit #<input name="unit_number" required></label>
+    <label>VIN<input name="vin" maxlength="17" class="mono" placeholder="17 characters"></label>
+    <label>Plate<input name="plate"></label>
+    <label>MPG<input name="mpg" inputmode="decimal" placeholder="{{ settings.default_mpg }}"></label>
+    <input type="hidden" name="active" value="on"><input type="hidden" name="show" value="{{ show }}">
+    <button class="btn primary">Add truck</button>
+  </form>
+</section>
+
+<section class="card" style="max-width:640px">
+    <p class="small muted" style="margin:0">Route miles: {{ {'google': 'Google Routes', 'ors': 'OpenRouteService (truck routing)'}.get(routing_provider, 'off — set MAPS_PROVIDER in .env') }}</p>
+  </section>

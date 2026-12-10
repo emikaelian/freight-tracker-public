@@ -1,0 +1,77 @@
+{# v5.4.0 (owner, 11/24): Factoring → ⋮ → 📤 Send to OTR. Loaded into the load's panel row (fetch). Every field is filled
+   in from the load and can be changed (changes go to OTR only; the broker MC is remembered for the broker). #}
+{% set l = bx.load %}{% set f = bx.fields %}{% set docs_only = bx.inv is not none %}
+<div class="otr-box" data-otr-check="{{ '1' if bx.check_files else '0' }}">
+  <div class="otr-head">
+    <h3>{% if docs_only %}📎 Send files to OTR · load {{ l.bill_number or ('#' ~ l.id) }}{% else %}📤 Send load {{ l.bill_number or ('#' ~ l.id) }} to OTR{% endif %}</h3>
+    <span class="otr-env {{ bx.env }}">{{ 'STAGE (test)' if bx.env == 'stage' else 'LIVE' }}</span>
+    {% if docs_only %}<span class="otr-pill ok">Invoice #{{ bx.inv }} is at OTR</span>
+    {% elif bx.bc.status == 'approved' %}<span class="otr-pill ok">Broker check: ✓ Approved</span>
+    {% elif bx.bc.status == 'call' and bx.call_ok %}<span class="otr-pill ok" title="{{ bx.call_ok_text }}">Broker check: Call Office — ✓ OK by phone</span>
+    {% elif bx.bc.status in ('not', 'call') %}<span class="otr-pill bad">Broker check: {{ 'Not Approved' if bx.bc.status == 'not' else 'Call Office' }}</span>
+    {% elif bx.bc.status == 'unknown' %}<span class="otr-pill warn">Broker check: see OTR's answer</span>
+    {% elif bx.bc.status == 'error' %}<span class="otr-pill warn">Broker check didn't work</span>{% endif %}
+  </div>
+  {% if not bx.enabled %}
+  <p class="flash error" style="margin:0 0 10px">OTR isn't set up yet - add the username, password and subscription key in
+    <a href="/settings#conn-otr">Settings → Connections → OTR</a>.</p>
+  {% endif %}
+  {% if bx.call_ok %}<p class="otr-msg">✓ {{ bx.call_ok_text | capitalize }}</p>
+  {% elif bx.bc.status == 'call' and not docs_only %}<p class="otr-msg small">Called OTR and it's OK? Mark it on the <a href="/loads/{{ l.id }}#otr-call">load page</a> - then you can send.</p>{% endif %}
+  {% if bx.bc.message and bx.bc.status not in (none, 'approved') %}<p class="otr-msg {{ 'bad-text' if bx.bc.status in ('not', 'call') else '' }}">OTR: {{ bx.bc.message }}</p>{% endif %}
+  {% if bx.missing %}<ul class="otr-miss">{% for m in bx.missing %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+
+  <form method="post" action="/factoring/otr/{{ l.id }}/send" class="otr-form" data-otr-form>
+    <input type="hidden" name="next" value="{{ next }}">
+    {% if not docs_only %}
+    <div class="otr-grid">
+      <label>Invoice #<input name="InvoiceNo" value="{{ f.InvoiceNo }}" maxlength="60" required></label>
+      <label>PO #<input name="PoNumber" value="{{ f.PoNumber }}" maxlength="60" required></label>
+      <label>Broker MC
+        <span class="otr-mc"><input name="BrokerMC" value="{{ f.BrokerMC }}" inputmode="numeric" maxlength="10" placeholder="digits" data-otr-mc>
+        <button type="button" class="btn small" data-otr-find="/factoring/otr/{{ l.id }}/find-mc" data-q="{{ bx.broker.name if bx.broker else '' }}" title="Search the FMCSA registry by the broker's name">🔎 Find MC</button></span></label>
+      <label>Amount<input name="InvoiceAmount" value="{{ f.InvoiceAmount }}" inputmode="decimal" required></label>
+      <label>Invoice date<input type="date" name="InvoiceDate" value="{{ f.InvoiceDate }}" required></label>
+      <label>Ship date<input type="date" name="ShipDate" value="{{ f.ShipDate }}"></label>
+      <label>Delivery date<input type="date" name="DeliveryDate" value="{{ f.DeliveryDate }}"></label>
+      <label class="otr-broker">Broker<span class="otr-ro">{% if bx.broker %}<a href="/brokers/{{ bx.broker.id }}" target="_blank" rel="noopener">{{ bx.broker.name }}</a>{% if bx.broker.legal_name and bx.broker.legal_name|upper != bx.broker.name|upper %} <span class="muted">({{ bx.broker.legal_name }})</span>{% endif %}{% if bx.broker.address %}<span class="small muted"> · {{ bx.broker.address }}</span>{% endif %}{% else %}—{% endif %}</span></label>
+    </div>
+    <div class="otr-find" data-otr-results hidden></div>
+    <div class="otr-sec">Lane</div>
+    <div class="otr-lane">
+      <span class="lbl">From</span>
+      <label>City<input name="FromCity" value="{{ f.FromCity }}" required></label>
+      <label>State<input name="FromState" value="{{ f.FromState }}" maxlength="2" required></label>
+      <label>ZIP<input name="FromZip" value="{{ f.FromZip }}" maxlength="5" inputmode="numeric" required></label>
+      <span class="lbl">To</span>
+      <label>City<input name="ToCity" value="{{ f.ToCity }}" required></label>
+      <label>State<input name="ToState" value="{{ f.ToState }}" maxlength="2" required></label>
+      <label>ZIP<input name="ToZip" value="{{ f.ToZip }}" maxlength="5" inputmode="numeric" required></label>
+    </div>
+    {% if bx.bad %}<ul class="otr-miss">{% for m in bx.bad %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+    {% endif %}
+
+    <div class="otr-sec">Files - each one is sent by itself (PDF{{ '; photos are made into PDFs' }})</div>
+    <div class="otr-files">
+      {% for x in bx.files %}
+      <div class="{{ 'is-sent' if x.sent }}">
+        {% if x.sent %}<span class="otr-sent" title="Sent {{ x.sent.sent_at | dt('%a %m/%d %I:%M %p') }}">✓ sent</span>
+        {% else %}<input type="checkbox" name="file" value="{{ x.key }}" {{ 'checked' if x.tick }} aria-label="Send {{ x.label }}">{% endif %}
+        <span class="nm">{{ x.icon }} <strong>{{ x.label }}</strong>{% if x.sub %} · {{ x.sub }}{% endif %}</span>
+        <span class="k">{{ {1: 'Proof of Delivery', 3: 'Rate Confirmation', 7: 'Other'}[x.type] }}</span>
+        <a class="btn small" href="{{ x.open }}" target="_blank" rel="noopener" data-otr-open="{{ x.key }}">👁 Open</a>
+      </div>
+      {% else %}
+      <div class="muted">No files on this load yet.</div>
+      {% endfor %}
+    </div>
+
+    <div class="otr-act">
+      <button class="btn primary" data-otr-send {{ 'disabled data-hard=1' if not bx.enabled or ((bx.bc.status == 'not' or (bx.bc.status == 'call' and not bx.call_ok)) and not docs_only) }}>📤 {{ 'Send the ticked files' if docs_only else 'Send to OTR' }}</button>
+      <button type="button" class="btn" data-panel="fm-{{ l.id }}" data-show="otr">Cancel</button>
+      <span class="otr-note"><strong data-otr-left></strong>{% if bx.check_files %} Open each ticked file before sending.{% endif %}
+        {% if not docs_only %}Changes here go to OTR only; the broker MC is remembered for this broker.{% endif %}
+        OTR email after upload: {{ 'on' if bx.send_email else 'off' }}.</span>
+    </div>
+  </form>
+</div>

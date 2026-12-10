@@ -1,0 +1,458 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag, away_form, combo, combo_options, kpis %}
+{% block title %}{{ d.name }} · Freight Tracker{% endblock %}
+{% block backlink %}<a class="back-link" data-back href="/fleet/drivers" hidden>← All drivers</a>{% endblock %}
+{% block main_attrs %} data-soft="{{ path }}"{% endblock %}
+{% block content %}
+{# v4.8 board BB: everything about one driver #}
+{% set ini = (d.name.split(' ') | map('first') | join(''))[:2] | upper %}
+<div class="page-head ph48 drv-head">
+  <div class="drv-id">
+    <span class="avatar">{{ ini }}</span>
+    <div><h1>{{ d.name }}{% if d.short_code %} <span class="muted">/ {{ d.short_code }}</span>{% endif %}
+        {% if d.active %}<span class="tag s-done">Active</span>{% else %}<span class="tag">Inactive</span>{% endif %}{% if away and away.now %} <span class="tag warn">Away</span>{% endif %}</h1>
+      <p class="ph-sub">{% if d.phone %}<a href="tel:{{ d.phone }}">{{ d.phone }}</a> · {% endif %}{# v5.3.11 owner: the phone first #}{% if current.truck %}Truck {{ current.truck.number }}{% else %}no truck{% endif %} · {% if current.trailer %}trailer {{ current.trailer.number }}{% else %}no trailer{% endif %}
+        · dispatch {{ '%g' | format(d.dispatch_pct) }}%{% if d.trailer_pct %} · trailer {{ '%g' | format(d.trailer_pct) }}%{% endif %}
+        · {% if d.tg_chat_id %}Telegram ✓{% else %}no Telegram{% endif %}
+        {% if hos and hos.fresh %} · {{ hos.status_text }} · {{ hos.shift_hm }} left on shift{% endif %}</p>
+    </div>
+  </div>
+  <div class="head-right">
+    {% if d.phone %}<a class="btn small" href="tel:{{ d.phone }}">📞 Call</a>{% endif %}
+    <a class="btn small" href="/messages?driver={{ d.id }}">💬 Message</a>
+    <a class="btn small primary" href="/settlements?week={{ ws_pay.isoformat() }}&driver={{ d.id }}">▦ His check · week {{ ws_info.no }}</a>
+  </div>
+</div>
+{{ kpis(cards) }}
+<nav class="tabs drv-tabs" aria-label="On this page">
+  <a href="#top" class="on">Overview</a><a href="#loads">Loads</a><a href="#checks">Checks<span class="count">{{ checks_list | length }}</span></a>
+  <a href="#docs">Documents{% set bad_docs = docs | selectattr('state', 'in', ['expired', 'soon']) | list %}{% if bad_docs %}<span class="count warn">{{ bad_docs | length }}</span>{% endif %}</a>
+  <a href="#escrow">Escrow</a><a href="#telegram">Telegram &amp; email</a><a href="#pay">Pay &amp; info</a><a href="#equipment">Truck &amp; trailer</a>
+</nav>
+
+<div class="drv-over" id="top">
+  <section class="card attn48">
+    <div class="sec-head"><span class="cap">Needs attention</span> <span class="small muted">only his</span></div>
+    {% for x in attention %}
+    <div class="at-row {{ 'bad' if x.bad }}"><span class="at-ic">{{ x.ic }}</span><a class="at-t" href="{{ x.url }}">{{ x.text }}</a>
+      {% if x.post %}<form method="post" action="{{ x.post }}" class="inline"><input type="hidden" name="next" value="/drivers/{{ d.id }}"><button class="btn small">{{ x.btn }}</button></form>
+      {% else %}<a class="btn small" href="{{ x.url }}">{{ x.btn }}</a>{% endif %}</div>
+    {% else %}<p class="small muted" style="margin:6px 0 0">Nothing — his BOLs, sends, documents and checks are all in order. ✓</p>{% endfor %}
+  </section>
+  <section class="card now48">
+    <span class="cap">Now</span>
+    <div class="small drv-folders">Drive folder <a href="https://drive.google.com/drive/folders/{{ d.folder_id }}" target="_blank" rel="noopener">open</a>
+      {% if d.bol_watch_folder %} · <span>BOL folder <a href="https://drive.google.com/drive/folders/{{ d.bol_watch_folder }}" target="_blank" rel="noopener">open</a></span>{% endif %}
+      {% if d.email %} · <a href="mailto:{{ d.email.split(',')[0] }}">email</a>{% endif %}</div>
+    {% if hos %}
+    <div class="hos-box {{ hos.level if hos.fresh else 'old' }}" aria-label="Hours of service">
+      <span class="hos-st"><small>Driver's log</small><strong>{{ hos.status_text or 'Hours of service' }}</strong>{% if hos.since_short %}<span class="small muted">for {{ hos.since_short }} · since {{ hos.since_at }}</span>{% endif %}</span>
+      <span><small>Driving left</small><b>{{ hos.drive_hm }}</b></span>
+      <span><small>Shift left (14 h)</small><b>{{ hos.shift_hm }}</b></span>
+      <span class="{{ 'low' if hos.low_cycle }}"><small>Cycle left (70 h)</small><b>{{ hos.cycle_hm }}</b></span>
+      <span><small>Break due in</small><b>{{ hos.break_hm }}</b></span>
+      <span class="small muted">from Sharp ELD · {{ hos.as_of }}{% if not hos.fresh %} — old, not used for ETAs{% endif %}</span>
+      {% for lv, w in hos_warn %}<span class="hos-warn {{ lv }}">⚠ {{ w }}</span>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="away-line">
+      {% if away %}
+        <span class="away-tag" style="margin:0">Away</span>
+        <strong>{{ away.text }}</strong><span class="small muted">{{ 'since' if away.now else 'from' }} {{ away.start_date | d('%a %m/%d') }}</span>
+        <button type="button" class="btn small" data-reveal="aw-page">Change dates</button>
+        <form method="post" action="/drivers/{{ d.id }}/away/end" class="inline"><input type="hidden" name="next" value="/drivers/{{ d.id }}"><button class="btn small">Back now</button></form>
+      {% else %}
+        <button type="button" class="btn small" data-reveal="aw-page">Set away (vacation, home time…)</button>
+      {% endif %}
+      {{ away_form(d.id, d.name, '/drivers/' ~ d.id, today.isoformat(), away, 'aw-page') }}
+    </div>
+  </section>
+</div>
+
+<div class="cards3" id="equipment">
+  <section class="card">
+    <div class="label">Current truck</div>
+    {% set t = current.truck %}
+    {% if t %}
+      <div class="big">Unit {{ t.number }}</div>
+      <div class="kv" style="margin-top:8px">
+        <span>VIN</span><span class="mono">{{ t.vin or '—' }}</span>
+        <span>Vehicle</span><span>{{ [t.year, t.make, t.model] | select | join(' ') or '—' }}</span>
+        <span>Fuel economy</span><span>{{ t.mpg ~ ' mpg' if t.mpg else 'default MPG' }}</span>
+        <span>Since</span><span>{{ t.start_date | d }}</span>
+      </div>
+    {% else %}<p class="muted">No truck assigned today.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="label">Current trailer</div>
+    {% set tl = current.trailer %}
+    {% if tl %}
+      <div class="big">Trailer {{ tl.number }}</div>
+      <div class="kv" style="margin-top:8px">
+        <span>Type</span><span>{{ tl.kind or '—' }}</span>
+        <span>VIN</span><span class="mono">{{ tl.vin or '—' }}</span>
+        <span>Since</span><span>{{ tl.start_date | d }}</span>
+        <span>Loads with it</span><span>{{ tl.loads }}</span>
+      </div>
+    {% else %}<p class="muted">No trailer assigned today.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="label">{{ month_start.strftime('%B %Y') }}</div>
+    <div class="kv" style="margin-top:8px;font-size:14px">
+      <span>Loads</span><strong>{{ stats.loads }}</strong>
+      <span>Revenue</span><strong>{{ stats.revenue | money }}</strong>
+      <span>Miles</span><strong>{{ stats.miles | miles }}</strong>
+      <span>Rate / mile</span><strong>{{ stats.rpm | rpm }}</strong>
+      <span>Est. fuel</span><strong>{{ stats.fuel | money if stats.fuel else '—' }}</strong>
+    </div>
+  </section>
+</div>
+
+{{ combo_options('drivers', pick_drivers) }}{{ combo_options('trailers', trailer_opts) }}{{ combo_options('trucks', truck_opts) }}
+<div class="cards2">
+{% for kind, rows, options, numlabel in [('trailer', hist.trailer, trailers, 'Trailer'), ('truck', hist.truck, trucks, 'Truck')] %}
+  <section class="card table-wrap" style="padding:0">
+    <div class="section-title" style="padding:14px 16px">
+      <h3 style="margin:0">{{ numlabel }} history</h3>
+      <span class="small muted">Each load uses the {{ kind }} the driver had on its pickup date</span>
+    </div>
+    {% set first = rows[:1] %}{% set older = rows[1:] %}
+    {% macro hrow(a) %}
+        <tr class="{{ 'current' if a.current }}">
+          <td><strong>{{ a.number }}</strong></td>
+          <td>{{ a.start_date | d }}</td>
+          <td>{% if a.end_date %}{{ a.end_date | d }}{% if a.left_at %}<div class="small muted">left at {{ a.left_at }}</div>{% endif %}{% else %}<span class="tag s-done">current</span>{% endif %}</td>
+          <td class="r">{{ a.loads }}</td>
+          <td class="r"><form method="post" action="/assignments/{{ kind }}/{{ a.assignment_id }}/delete" class="inline"
+                onsubmit="return confirm('Remove this {{ kind }} period?');">
+                <input type="hidden" name="driver_id" value="{{ d.id }}"><button class="btn small" aria-label="Remove">Remove</button></form></td>
+        </tr>
+    {% endmacro %}
+    <table class="hist-table">
+      <colgroup><col style="width:22%"><col style="width:22%"><col style="width:26%"><col style="width:12%"><col></colgroup>
+      <thead><tr><th>{{ numlabel }}</th><th>From</th><th>To</th><th class="r">Loads</th><th></th></tr></thead>
+      <tbody>
+      {% for a in first %}{{ hrow(a) }}{% else %}
+        <tr><td colspan="5" class="muted">No {{ kind }} history yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if older %}
+    <div id="hist-{{ kind }}" class="hist-old" hidden>
+      <table class="hist-table">
+        <colgroup><col style="width:22%"><col style="width:22%"><col style="width:26%"><col style="width:12%"><col></colgroup>
+        <tbody>{% for a in older %}{{ hrow(a) }}{% endfor %}</tbody>
+      </table>
+    </div>
+    <div class="hist-more">
+      <button type="button" class="btn pill-btn" data-reveal="hist-{{ kind }}" aria-expanded="false" aria-controls="hist-{{ kind }}"
+              data-closed-text="Show history · {{ older|length }} earlier {{ kind }}{{ 's' if older|length > 1 }}" data-open-text="Hide history">
+        <svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><span>Show history · {{ older|length }} earlier {{ kind }}{{ 's' if older|length > 1 }}</span></button>
+    </div>
+    {% else %}
+    <div class="hist-more">
+      <button type="button" class="btn pill-btn" disabled aria-disabled="true">No earlier {{ kind }}s</button>
+    </div>
+    {% endif %}
+    <form method="post" action="/drivers/{{ d.id }}/assign" class="inline-form" style="padding:14px 16px;border-top:1px solid var(--line)">
+      <input type="hidden" name="kind" value="{{ kind }}">
+      <div class="sf-field picker-field"><span>{{ 'Swap trailer to' if kind == 'trailer' else 'Switch truck to' }}</span>
+        {{ combo('equipment_id', kind ~ 's', 'Swap trailer to' if kind == 'trailer' else 'Switch truck to',
+                 'Search trailer # or place…' if kind == 'trailer' else 'Search truck #…', required=True) }}</div>
+      <label>Starting<input type="date" name="start_date" value="{{ today.isoformat() }}" required></label>
+      <button class="btn primary" {{ 'disabled' if not options }}>Save</button>
+      {% if not options %}<span class="small muted">Add {{ kind }}s in <a href="/fleet/{{ kind }}s">Fleet → {{ kind | capitalize }}s</a> first.</span>{% endif %}
+    </form>
+  </section>
+{% endfor %}
+</div>
+
+<section class="card table-wrap" style="padding:0;margin-top:14px" id="loads">
+  <div class="period-label" style="padding:12px 16px;margin:0">
+    <nav class="seg" aria-label="Which loads">
+      <a href="/drivers/{{ d.id }}#loads" class="{{ 'on' if tab == 'week' }}" {% if tab == 'week' %}aria-current="page"{% endif %}>This week</a>
+      <a href="/drivers/{{ d.id }}?loads=all#loads" class="{{ 'on' if tab == 'all' }}" {% if tab == 'all' %}aria-current="page"{% endif %}>All loads · {{ al.total }}</a>
+    </nav>
+    {% if tab == 'week' %}
+    <div class="period-nav">
+      <a class="btn small" href="{{ wk.prev }}" title="Previous week" aria-label="Previous week">←</a>
+      <h2 style="font-size:16px">{{ wk.start | d }} – {{ wk.end | d }}</h2>
+      <a class="btn small" href="{{ wk.next }}" title="Next week" aria-label="Next week">→</a>
+      {% if not wk.is_this %}<a class="btn small" href="{{ wk.this }}">This week</a>{% endif %}
+    </div>
+    <span class="small muted" style="margin-left:auto">{{ wk.loads }} load{{ '' if wk.loads == 1 else 's' }}{% if wk.revenue %} · {{ wk.revenue | money }}{% endif %}{% if wk.miles %} · {{ wk.miles | miles }} mi{% endif %}</span>
+    {% else %}
+    <form method="get" action="/drivers/{{ d.id }}#loads" class="inline-form" role="search" style="gap:8px">
+      <input type="hidden" name="loads" value="all">{% if al.st != 'all' %}<input type="hidden" name="st" value="{{ al.st }}">{% endif %}
+      <input type="search" name="q" value="{{ al.q }}" placeholder="Search bill #, city, trailer…" aria-label="Search this driver's loads" style="width:280px">
+    </form>
+    <div class="chip-row" role="group" aria-label="Status">
+      {% for c in al.chips %}<a class="chip small {{ 'on' if c.on }}" href="{{ c.url }}" aria-pressed="{{ 'true' if c.on else 'false' }}">{{ c.label }} <span class="n">{{ c.n }}</span></a>{% endfor %}
+    </div>
+    <span class="small muted" style="margin-left:auto">{{ al.found }} load{{ '' if al.found == 1 else 's' }} · {{ al.revenue | money }}</span>
+    {% endif %}
+  </div>
+  {% set rows_week = week %}
+  <table>
+    <thead><tr><th>Pickup</th><th>Bill #</th><th>Route</th><th>Truck / Trailer</th><th class="r">Miles</th><th class="r">Rate</th><th class="r">Status</th></tr></thead>
+    {% macro lrow(l, back) %}
+      <tr>
+        <td class="nowrap">{{ l.pickup_date | d }}</td>
+        <td class="mono"><a href="/loads/{{ l.id }}?next={{ back | urlencode }}">{{ l.bill_number or ('#' ~ l.id) }}</a></td>
+        <td><a href="/loads/{{ l.id }}?next={{ back | urlencode }}">{{ l.route }}</a>
+            {% if l.n_stops > 2 and not l.leg %}<span class="tag">{{ l.n_stops }} stops</span>{% endif %}{% if l.leg %}<span class="leg-tag">Leg {{ l.leg }}/2</span>{% endif %}</td>
+        <td class="small nowrap">{{ l.truck_number or '—' }} / {{ l.trailer_number or '—' }}</td>
+        <td class="r">{{ l.route_miles | miles if l.route_miles else '—' }}</td>
+        <td class="r">{% if l.leg == 2 %}<span class="small muted">with leg 1</span>{% else %}<strong>{{ l.total_usd | money }}</strong>{% endif %}</td>
+        <td class="r">{{ status_tag(l.status, 1) }}</td>
+      </tr>
+    {% endmacro %}
+    {% if tab == 'week' %}
+    <tbody>
+    {% for l in week %}{{ lrow(l, '/drivers/' ~ d.id ~ '?week=' ~ wk.start.isoformat() ~ '#loads') }}
+    {% else %}<tr><td colspan="7" class="muted">No loads this week.</td></tr>{% endfor %}
+    </tbody>
+    {% else %}
+    {% for m in al.months %}
+    <tbody>
+      <tr class="month-row"><td colspan="7"><strong>{{ m.label }}</strong> <span class="small muted">· {{ m.count }} load{{ '' if m.count == 1 else 's' }}{% if m.revenue %} · {{ m.revenue | money }}{% endif %}{% if m.miles %} · {{ m.miles | miles }} mi{% endif %}</span></td></tr>
+      {% for l in m.rows %}{{ lrow(l, '/drivers/' ~ d.id ~ '?loads=all#loads') }}{% endfor %}
+    </tbody>
+    {% else %}
+    <tbody><tr><td colspan="7" class="muted">{{ 'No loads match "' ~ al.q ~ '".' if al.q else 'No loads.' }}</td></tr></tbody>
+    {% endfor %}
+    {% endif %}
+  </table>
+  {% if tab == 'all' and al.left %}
+  <div class="hist-more" style="justify-content:center"><a class="btn pill-btn" href="{{ al.more_url }}">Show {{ [10, al.left] | min }} more · {{ al.left }} left</a></div>
+  {% endif %}
+</section>
+
+<section class="card" id="checks" style="margin-top:14px">
+  <div class="sec-head"><h3 style="margin:0">Checks</h3><span class="small muted">each week opens its settlement (PDF · Excel · 📨 Send)</span></div>
+  {% if checks_list %}
+  <div class="table-scroll"><table class="loads48">
+    <thead><tr><th>Week</th><th class="r">Loads</th><th class="r">Gross</th><th class="r">Check</th><th>Status</th></tr></thead>
+    <tbody>{% for x in checks_list %}
+      <tr><td><a href="/settlements?week={{ x.week_start.isoformat() }}&driver={{ d.id }}">Week {{ x.week_start.isocalendar()[1] }} · {{ x.week_start | d('%m/%d') }}</a></td>
+        <td class="r">{{ x.n if x.n is not none else '' }}</td><td class="r">{{ x.gross | money if x.gross is not none else '' }}</td>
+        <td class="r"><strong>{{ x.check | money if x.check is not none else '' }}</strong></td>
+        <td>{% if x.paid_at %}<span class="tag s-done">Paid</span>{% else %}<span class="tag">Open</span>{% endif %}{% if x.sent_at %} <span class="tag blue">Sent</span>{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<p class="small muted">No checks yet.</p>{% endif %}
+</section>
+
+<section class="card" id="docs" style="margin-top:14px">
+  <div class="sec-head"><h3 style="margin:0">Documents</h3>
+    <details class="plus-menu"><summary class="plus-btn" aria-label="Add a document" title="Add a document">＋</summary>
+      <form method="post" action="/drivers/{{ d.id }}/docs" enctype="multipart/form-data" class="plus-pop">
+        <div class="pp-row"><label>What<select name="kind">{% for k in doc_kinds %}<option>{{ k }}</option>{% endfor %}</select></label>
+          <label>Expires<input type="date" name="expires"></label></div>
+        <label>File <span class="muted">(PDF or a photo)</span><input type="file" name="file" accept="application/pdf,.pdf,image/*"></label>
+        <label>Note<input name="note" maxlength="200" placeholder="e.g. CDL # last 4, class A"></label>
+        <div class="pp-acts"><button class="btn small primary">Save</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+      </form></details>
+    <span class="small muted">kept on the server · the app warns 30 days before one expires</span></div>
+  {% for x in docs %}
+  <div class="dl-row">
+    <div class="dl-t"><span class="cap">{{ x.kind }}</span>
+      <span>{% if x.file_path %}<a href="/driver-docs/{{ x.id }}/file" target="_blank" rel="noopener">{{ x.file_name }}</a>{% else %}<span class="muted">no file</span>{% endif %}{% if x.note %} · {{ x.note }}{% endif %}</span></div>
+    <span class="doc-exp {{ x.state }}">{% if x.state == 'none' %}no expiry{% elif x.state == 'expired' %}expired {{ x.expires_on | d('%m/%d/%Y') }}{% elif x.state == 'soon' %}expires {{ x.expires_on | d('%m/%d/%Y') }} · in {{ x.days }} day{{ 's' if x.days != 1 }}{% else %}until {{ x.expires_on | d('%m/%d/%Y') }}{% endif %}</span>
+    <details class="row-menu"><summary class="dots" aria-label="Edit or remove">⋮</summary><div class="row-menu-pop">
+      <button type="button" data-reveal="doc-{{ x.id }}">✏️ Change the date / note</button>
+      {% if x.file_path %}<a href="/driver-docs/{{ x.id }}/file" target="_blank" rel="noopener">Open the file</a>{% endif %}
+      <form method="post" action="/driver-docs/{{ x.id }}/delete"><button class="bad-text">✕ Take it off</button></form>
+    </div></details>
+  </div>
+  <div class="row-panel48" id="doc-{{ x.id }}" hidden>
+    <form method="post" action="/driver-docs/{{ x.id }}/edit" class="rp-fields">
+      <label>Expires<input type="date" name="expires" value="{{ x.expires_on.isoformat() if x.expires_on else '' }}"></label>
+      <label class="grow">Note<input name="note" maxlength="200" value="{{ x.note or '' }}"></label>
+      <button class="btn small primary">Save</button><button type="button" class="btn small" data-reveal="doc-{{ x.id }}">Cancel</button>
+    </form></div>
+  {% else %}<p class="small muted" style="margin:6px 0 0">None yet — ＋ adds his CDL, medical card, MVR… with the expiry date.</p>{% endfor %}
+</section>
+
+{# v5.1: the driver app - invite by email, Face ID, turn off #}
+<section class="card app-card" id="app" style="margin-top:14px">
+  <div class="sec-head"><h3 style="margin:0">Driver app</h3>
+    {% if app.state == 'active' %}<span class="tag s-done">✓ using the app</span>
+    {% elif app.state == 'invited' %}<span class="tag">invited</span>
+    {% elif app.state == 'off' %}<span class="tag s-bad">turned off</span>{% endif %}</div>
+  {% if not app.driver_active %}
+    <p class="small muted" style="margin:6px 0 0">Inactive drivers can't use the app. Make him active again first.</p>
+  {% elif app.state == 'no_email' %}
+    <p class="small" style="margin:6px 0 0">The invite goes by email - add his email in <a href="#edit">Driver details</a> first.</p>
+  {% elif app.state == 'off' %}
+    <p class="small" style="margin:6px 0 0">Turned off {{ app.user.app_off_at | dt('%m/%d/%Y %I:%M %p') }}{% if app.off_by %} by {{ app.off_by }}{% endif %} - he can't sign in.</p>
+    <div class="inline-form">
+      <form method="post" action="/drivers/{{ d.id }}/app/on" class="inline"><button class="btn small primary">Turn on again</button></form>
+      <form method="post" action="/drivers/{{ d.id }}/app/invite" class="inline"><button class="btn small">Send new invite</button></form>
+    </div>
+  {% else %}
+    {% if app.state == 'active' %}
+    <p class="small" style="margin:6px 0 0">Signs in with Face ID{% if app.user.last_seen_at %} · last used {{ app.user.last_seen_at | dt('%m/%d %I:%M %p') }}{% endif %}.</p>
+    {% elif app.state == 'invited' %}
+    <p class="small" style="margin:6px 0 0">Invite sent to <strong>{{ app.invite.sent_to }}</strong> {{ app.invite.created_at | dt('%m/%d %I:%M %p') }} · the link works until {{ app.invite.expires_at | dt('%a %m/%d %I:%M %p') }}.</p>
+    {% else %}
+    <p class="small" style="margin:6px 0 0">He gets an email with a link to set up Face ID - that's his sign-in. Goes to <strong>{{ app.emails | join(', ') }}</strong>.</p>
+    {% endif %}
+    {% for p in app.passkeys %}
+    <div class="inline-form small" style="margin-top:6px"><span>Face ID · {{ p.device or 'phone' }} · added {{ p.created_at | dt('%m/%d/%Y') }}{% if p.last_used_at %} · used {{ p.last_used_at | dt('%m/%d') }}{% endif %}</span>
+      <form method="post" action="/drivers/{{ d.id }}/app/passkeys/{{ p.id }}/delete" class="inline"><button class="btn small">Remove</button></form></div>
+    {% endfor %}
+    <div class="inline-form" style="margin-top:8px">
+      <form method="post" action="/drivers/{{ d.id }}/app/invite" class="inline">
+        <button class="btn small {{ '' if app.state == 'active' else 'primary' }}" {{ 'disabled' if not app.mail_ready }}>{{ 'Send invite' if app.state == 'none' else 'Send new invite' }}</button></form>
+      {% if app.user %}<form method="post" action="/drivers/{{ d.id }}/app/off" class="inline"><button class="btn small">Turn off app access</button></form>{% endif %}
+      {% if is_super %}<a class="btn small" href="/d/today?driver={{ d.id }}">View as driver</a>{% endif %}
+    </div>
+    {% if not app.mail_ready %}<p class="small muted" style="margin:6px 0 0">Email isn't set up yet (Settings → Connections → Email) - invites go by email.</p>{% endif %}
+    {% if app.state == 'invited' or app.state == 'active' %}<p class="small muted" style="margin:6px 0 0">A new invite stops the old link and signs him out - use it for a new phone.</p>{% endif %}
+  {% endif %}
+</section>
+
+<section class="card tg-card" id="telegram" style="margin-top:14px">
+  <h3>Loads &amp; BOLs by Telegram / email</h3>
+  <div class="tg-grid">
+    <div>
+      <div class="label">Telegram</div>
+      {% if not tg.on %}
+        <p class="small muted">Not set up — add the bot in <a href="/settings#conn-telegram">Settings → Connections → Telegram bot</a>.</p>
+      {% elif tg.linked %}
+        <p><span class="tag s-done">✓ linked</span> <strong>{{ d.tg_username or 'Telegram account' }}</strong>
+          <span class="small muted">since {{ d.tg_linked_at | dt('%m/%d/%Y') }} · {{ tg.phone_state }}{% if d.tg_last_at %} · last message {{ d.tg_last_at | dt('%m/%d %I:%M %p') }}{% endif %}</span>
+          {% if not tg.ok_here %}<br><span class="small bad">Linked to the real bot — this TEST copy won't message him. Unlink and let him connect to the test bot.</span>{% endif %}</p>
+        <form method="post" action="/drivers/{{ d.id }}/telegram" class="inline"><input type="hidden" name="action" value="unlink">
+          <button class="btn small">Unlink</button></form>
+      {% else %}
+        {% if d.tg_note %}<p class="small warnline">{{ d.tg_note }}</p>{% endif %}
+        {% if not d.active %}
+          <p class="small muted">Inactive drivers can't use the bot. Make him active again to connect him.</p>
+        {% else %}
+        {% if tg.open_join %}
+          <p class="small">Send him the bot — he presses <strong>Start</strong> and shares his phone.
+            {% if tg.phone_check %}His phone in the app: <strong>{{ tg.phone_text or 'none yet — add it below' }}</strong>.{% endif %}</p>
+          <div class="inline-form">
+            {% if tg.invite %}<a class="btn small primary" href="{{ tg.invite }}">Text him the bot</a>{% endif %}
+            <button type="button" class="btn small" data-reveal="tg-personal">Personal link (backup)</button>
+          </div>
+        {% endif %}
+        <div id="tg-personal" {{ 'hidden' if tg.open_join and not tg.link }}>
+        {% if tg.link %}
+          <p class="small">Personal link for {{ d.name.split(' ')[0] }}: he opens it and presses <strong>Start</strong>{{ ' and shares his phone' if tg.phone_check }}. Works once, until {{ tg.expires | dt('%a %m/%d %I:%M %p') }}.</p>
+          <div class="copy-line"><input class="mono" readonly value="{{ tg.link }}" id="tg-link" aria-label="Telegram link">
+            <button type="button" class="btn small" data-copy="tg-link">Copy</button></div>
+          {% if d.phone %}<a class="small" href="sms:{{ d.phone }}?&body={{ ('Link your Telegram to dispatch: ' ~ tg.link) | urlencode }}">Text it to {{ d.phone }}</a>{% endif %}
+        {% elif not tg.open_join %}
+          <p class="small muted">Not linked. Make a personal link and send it to him (text, WhatsApp, email).</p>
+        {% endif %}
+        <form method="post" action="/drivers/{{ d.id }}/telegram" class="inline"><input type="hidden" name="action" value="link">
+          <button class="btn small {{ '' if tg.link or tg.open_join else 'primary' }}">{{ 'Make a new link' if tg.link else 'Make personal link' }}</button></form>
+        {% if tg.phone_check and tg.link %}<p class="small muted">With the phone check on, a different number goes to Settings → Telegram drivers → Waiting for approval.</p>{% endif %}
+        </div>
+        {% endif %}
+      {% endif %}
+    </div>
+    <div>
+      <div class="label">Email</div>
+      {% if d.email %}<p><strong>{{ d.email }}</strong>{% if not chan.mail_ready %}<br><span class="small muted">Email isn't set up (Settings → Connections → Email).</span>{% endif %}</p>
+      <p class="small muted">BOLs he emails from this address are picked up by themselves.</p>
+      {% else %}<p class="small muted">No email — add it in Driver details below.</p>{% endif %}
+    </div>
+    <div>
+      <div class="label">Send loads by</div>
+      <form method="post" action="/drivers/{{ d.id }}/send-via" class="inline-form">
+        <select name="send_via" aria-label="Send loads by">
+          {% for k, lab in (('', 'What he has (Telegram first)'), ('telegram', 'Telegram'), ('email', 'Email'), ('both', 'Telegram + email')) %}
+          <option value="{{ k }}" {{ 'selected' if (d.send_via or '') == k }}>{{ lab }}</option>{% endfor %}
+        </select>
+        <button class="btn small">Save</button>
+      </form>
+    </div>
+  </div>
+  {% if bd_on %}
+  <p class="small" style="margin:10px 0 0"><strong>BOL copies in Drive:</strong>
+    {% if bd_folder %}folder <a href="{{ bd_folder }}" target="_blank" rel="noopener">{{ bd_name }}</a> — drag it once into his existing BOL folder; the app keeps adding to it wherever it is.
+    {% else %}<span class="muted">the folder "{{ bd_name }}" is made with his first accepted BOL.</span>{% endif %}</p>
+  {% endif %}
+</section>
+
+<section class="card" id="escrow" style="margin-top:14px">{# v4.8.1: escrow in and out #}
+  <div class="sec-head"><h3 style="margin:0">Escrow (savings)</h3>
+    <details class="plus-menu"><summary class="plus-btn" aria-label="Escrow: save more, pay out, sent to him">＋</summary>
+      <form method="post" action="/drivers/{{ d.id }}/escrow/add" class="plus-pop" data-kind-form>
+        <div class="pp-kind">
+          <label><input type="radio" name="kind" value="in" checked> Save more</label>
+          <label><input type="radio" name="kind" value="out"> Pay on a check</label>
+          <label><input type="radio" name="kind" value="sent"> Sent to him</label>
+        </div>
+        <div class="pp-row"><label>Amount<input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+          <label data-for-kind="sent" hidden>Date sent<input type="date" name="day" value="{{ today.isoformat() }}" disabled></label></div>
+        <label data-for-kind="in">On which check<select name="week">{% for w in esc_weeks %}<option value="{{ w.value }}" data-sub="{{ w.sub }}" {{ 'selected' if w.on }}>{{ w.label }}</option>{% endfor %}</select></label>
+        <label data-for-kind="out" hidden>On which check<select name="week" disabled>{% for w in esc_weeks %}<option value="{{ w.value }}" data-sub="{{ w.sub }}" {{ 'selected' if w.on }}>{{ w.label }}</option>{% endfor %}</select></label>
+        <label data-for-kind="sent" hidden>How<select name="how" disabled><option>Zelle</option><option>ACH</option><option>Check</option><option>Cash</option></select></label>
+        <label>Note<input name="note" maxlength="80" placeholder="e.g. for truck repairs"></label>
+        <span class="small muted" data-for-kind="in">Taken from that check (− on the check).</span>
+        <span class="small muted" data-for-kind="out" hidden>Paid with that check (+ on the check). He has {{ esc.after | money }}.</span>
+        <span class="small muted" data-for-kind="sent" hidden>Already paid — shows on his next check for his records, doesn't change it. He has {{ esc.after | money }}.</span>
+        <div class="pp-acts"><button class="btn small primary">Save</button><button type="button" class="btn small" data-close-menu>Cancel</button></div>
+      </form></details></div>
+  <div class="esc-boxes">
+    <div><small>Saved now</small><b>{{ esc.saved | money }}</b>{% if esc.pending %}<small>{{ esc.after | money }} after the extra / payout on a check not paid yet</small>{% endif %}</div>
+    <div><small>Taken from each check</small><b>{{ esc.weekly | money }}</b><small><a href="#pay">change</a></small></div>
+    <div><small>Saved before the app</small><b>{{ esc.start | money }}</b><small><a href="#pay">change</a></small></div>
+  </div>
+  {% if esc.rows %}
+  <div class="table-scroll"><table class="loads48 esc-table">
+    <thead><tr><th>Date</th><th>What</th><th class="r">Amount</th><th></th><th></th></tr></thead>
+    <tbody>{% for r in esc.rows %}
+      <tr><td class="nowrap muted">{{ r.day | d('%m/%d/%Y') }}</td>
+        <td>{% if r.week %}<a href="/settlements?week={{ r.week.isoformat() }}&driver={{ d.id }}">{{ r.what }}</a>{% else %}{{ r.what }}{% endif %}{% if r.sub %}<div class="small muted">{{ r.sub }}</div>{% endif %}</td>
+        <td class="r nowrap {{ 'ok-text' if r.amount > 0 else 'bad-text' }}">{{ '+' if r.amount > 0 else '−' }}{{ (r.amount | abs) | money }}</td>
+        <td>{% if r.state == 'paid' %}<span class="tag s-done">Paid</span>{% elif r.state == 'open' %}<span class="tag warn">Check not paid yet</span>{% else %}<span class="tag blue">Sent</span>{% endif %}</td>
+        <td class="r">{% if r.move_id %}<form method="post" action="/escrow-moves/{{ r.move_id }}/delete" class="inline"><button class="btn small" title="Take it off (typed by mistake)">✕</button></form>{% endif %}</td></tr>
+    {% endfor %}
+      <tr><td class="nowrap muted">—</td><td>Saved before the app</td><td class="r nowrap">{{ esc.start | money }}</td><td></td><td></td></tr>
+    </tbody></table></div>
+  {% else %}<p class="small muted" style="margin:6px 0 0">Nothing yet — type what he has saved in "Saved before the app" below; each paid check adds its escrow.</p>{% endif %}
+</section>
+
+<section class="card" id="pay" style="margin-top:14px">
+  <h3>Pay &amp; info <span class="small muted">· used on his weekly settlement</span></h3>
+  <form method="post" action="/drivers/{{ d.id }}/pay" class="pay48">
+    <div class="pay48-row">
+      <label>Dispatch %<input name="dispatch_pct" inputmode="decimal" value="{{ '%g' | format(d.dispatch_pct) }}"></label>
+      <label>Trailer %<input name="trailer_pct" inputmode="decimal" value="{{ '%g' | format(d.trailer_pct) }}"></label>
+      <label>Short code <span class="small muted">(NAME / CODE)</span><input name="short_code" value="{{ d.short_code or '' }}" maxlength="20" placeholder="EH"></label>
+    </div>
+    <fieldset class="pay48-box"><legend class="cap">Escrow (savings)</legend>
+      <label>Taken from each check<input name="escrow_week" inputmode="decimal" value="{{ '%.2f' | format(d.escrow_week) }}"><small class="muted">0 = none · can be changed on one check</small></label>
+      <label>Saved before the app (starting amount)<input name="escrow_start" inputmode="decimal" value="{{ '%.2f' | format(d.escrow_start or 0) }}"><small class="muted">what he had saved when you started the app</small></label>
+    </fieldset>
+    <fieldset class="pay48-box"><legend class="cap">Address — printed on his settlement</legend>
+      <label class="grow">Street<input name="street" value="{{ addr[0] }}" placeholder="123 Main St, Apt 4"></label>
+      <label class="grow">City, state ZIP<input name="city_line" value="{{ addr[1] }}" placeholder="Aurora, CO 80012"></label>
+    </fieldset>
+    <div><button class="btn small primary">Save</button></div>
+  </form>
+  <p class="hint">Both percents are taken from the gross of each load: a $2,000 load at 10% + 5% leaves the driver $1,700. <a href="/settlements?driver={{ d.id }}">Settlements →</a></p>
+</section>
+
+<form class="card form" method="post" action="/drivers/{{ d.id }}" style="margin-top:14px" id="edit">
+  <h3>Driver details</h3>
+  <input type="hidden" name="next" value="/drivers/{{ d.id }}">
+  <div class="grid2">
+    <label>Full name<input name="name" value="{{ d.name }}" required></label>
+    <label>Phone<input name="phone" type="tel" value="{{ d.phone or '' }}"></label>
+    <label>Email <span class="small muted">(several: separate with commas)</span><input name="email" type="email" multiple value="{{ d.email or '' }}" placeholder="driver@gmail.com, wife@gmail.com"></label>
+    <label>Drive folder (link or ID)<input name="folder" value="{{ d.folder_id }}" required class="mono"></label>
+    <label>BOL folder to watch (link or ID) <span class="small muted">optional — new BOLs there with a load # in the name go to BOLs to review</span><input name="bol_folder" value="{{ d.bol_watch_folder or '' }}" class="mono" placeholder="paste the folder link"></label>
+    <label class="full">Notes<input name="notes" value="{{ d.notes or '' }}"></label>
+    <label class="check" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="active" {{ 'checked' if d.active }}> Active (sync this driver's folder)</label>
+  </div>
+  <div class="actions"><button class="btn primary">Save details</button></div>
+</form>
+{% endblock %}

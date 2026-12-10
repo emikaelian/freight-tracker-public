@@ -1,0 +1,88 @@
+{% from "_macros.html" import live_open, status_tag %}
+{% if status.stale %}<div class="flash warn">⚠ The collector hasn't checked in{% if status.heartbeat %} since {{ status.heartbeat.strftime('%m/%d %I:%M %p') }}{% endif %} — check the <code>collector</code> container logs.</div>{% endif %}
+
+<form class="filters48" method="get" action="/loads" id="filters">
+  {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+  <input type="search" name="q" value="{{ f.q }}" placeholder="⌕ Load #, Ref #, driver, truck, broker, city…" aria-label="Search" class="f-q">
+  <select name="driver" aria-label="Driver">
+    <option value="">All drivers</option>
+    {% if unassigned_on %}<option value="none" {{ 'selected' if f.driver == 'none' }}>Unassigned</option>{% endif %}
+    {% for d in drivers %}<option value="{{ d.id }}" {{ 'selected' if f.driver == d.id }}>{{ d.name }}</option>{% endfor %}
+  </select>
+  {% if tab == 'all' %}
+  <select name="period" id="period" aria-label="Period">
+    <option value="all" {{ 'selected' if f.period == 'all' }}>All time</option>
+    <option value="week" {{ 'selected' if f.period == 'week' }}>Week (Mon–Sun)</option>
+    <option value="month" {{ 'selected' if f.period == 'month' }}>Month</option>
+    <option value="custom" {{ 'selected' if f.period == 'custom' }}>Custom range</option>
+  </select>
+  <input type="date" name="date" value="{{ f.date.isoformat() }}" data-show="week month" aria-label="Any date in the week or month">
+  <input type="date" name="from" value="{{ f['from'].isoformat() }}" data-show="custom" aria-label="From">
+  <input type="date" name="to" value="{{ f['to'].isoformat() }}" data-show="custom" aria-label="To">
+  <select name="status" aria-label="Status">
+    <option value="">Any status</option>
+    {% for k, v in [('booked', 'Booked'), ('loaded', 'Loaded'), ('delivered', 'Delivered'), ('old', 'Not tracked')] %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}
+  </select>
+  <label class="check-inline"><input type="checkbox" name="extras" value="1" {{ 'checked' if f.extras }}> with extras</label>
+  {% endif %}
+  <button class="btn small">Search</button>
+  <span class="f-sum small muted">
+    {% if prev_url and tab == 'all' %}<a href="{{ prev_url }}" title="Previous {{ f.period }}">‹</a> {{ f.label }} <a href="{{ next_url }}" title="Next {{ f.period }}">›</a> · {% endif %}
+    {{ totals.loads }} load{{ 's' if totals.loads != 1 }} · {{ totals.revenue | money }}{% if totals.miles %} · {{ totals.miles | miles }} mi{% endif %}{% if totals.rpm %} · {{ totals.rpm | rpm }}/mi{% endif %}</span>
+</form>
+<script>
+  (function () {
+    const form = document.getElementById('filters'), period = document.getElementById('period');
+    function sync() {
+      if (!period) return;
+      form.querySelectorAll('[data-show]').forEach(el => { const on = el.dataset.show.split(' ').includes(period.value); el.hidden = !on; el.disabled = !on; });
+    }
+    sync();
+    form.addEventListener('change', e => { if (e.target === period) sync(); if (e.target.name !== 'q' && e.target.name !== 'from') { if (form.requestSubmit) form.requestSubmit(); else form.submit(); } });
+  })();
+</script>
+
+{% macro th(label, key, cls='') -%}
+  <th class="{{ cls }}{{ ' sorted' if sort[0] == key }}"><a href="{{ sort_url(key) }}">{{ label }}{% if sort[0] == key %} {{ '▲' if sort[1] == 'asc' else '▼' }}{% endif %}</a></th>
+{%- endmacro %}
+
+{{ live_open(here) }}
+{% if loads %}
+<div class="table-scroll">
+<table class="loads48 cards-on-phone">
+  <thead><tr>
+    {{ th('Load #', 'bill') }}{{ th('Driver', 'driver') }}{{ th('Route', 'drop_loc') }}{{ th('Pick-up', 'pickup') }}<th>Status</th><th>BOL</th>{{ th('Rate', 'rate', 'r') }}{{ th('$/mi', 'rpm', 'r') }}<th></th>
+  </tr></thead>
+  <tbody>
+  {% for l in loads %}
+    {% set stops = l.stops or [] %}{% set pu = stops | selectattr('kind', 'equalto', 'pickup') | list %}{% set dr = stops | selectattr('kind', 'equalto', 'drop') | list %}
+    {% set b = bol.get(l.id) %}
+    <tr class="{{ 'flag' if l.review_reasons }}" data-key="load-{{ l.id }}" data-sig="{{ l.status }}{{ l.total_usd }}{{ l.driver_id }}" data-peek="/loads/{{ l.id }}/peek">
+      <td class="mono nowrap"><a href="/loads/{{ l.id }}">{{ l.bill_number or ('#' ~ l.id) }}</a>{% if l.review_reasons %} <span class="tag warn" title="{{ l.review_reasons | join('\n') }}">check</span>{% endif %}</td>
+      <td>{% if l.driver_id %}<a class="drv" href="/drivers/{{ l.driver_id }}">{{ l.driver }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="route">{% if pu %}{{ (pu[0].city or pu[0].name or '') | title }}{{ (' ' ~ pu[0].state) if pu[0].state }}{% endif %} → {% if dr %}{{ (dr[-1].city or dr[-1].name or '') | title }}{{ (' ' ~ dr[-1].state) if dr[-1].state }}{% endif %}{% if stops | length > 2 %} <span class="small muted">· {{ stops | length }} stops</span>{% endif %}</td>
+      <td class="nowrap">{{ l.pickup_date | d('%a %m/%d') if l.pickup_date else '—' }}</td>
+      <td>{{ status_tag(l.status, l.driver_id) }}</td>
+      <td class="nowrap small">{% if b and b.drops %}{% if b.solo %}<span class="ok-text">SOLO ✓</span>{% elif b.ok >= b.drops %}<span class="ok-text">✓{{ (' ' ~ b.ok ~ '/' ~ b.drops) if b.drops > 1 }}</span>{% elif b.rev %}<span class="warn-text">to review</span>{% elif l.status == 'delivered' or l.status == 'loaded' %}<span class="muted">{{ b.ok }}/{{ b.drops }}</span>{% else %}<span class="muted">—</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="r nowrap"><strong>{{ l.total_usd | money }}</strong></td>
+      <td class="r nowrap muted">{{ l.rate_per_mile | rpm }}</td>
+      <td class="r"><details class="row-menu"><summary class="dots" aria-label="Actions">⋮</summary><div class="row-menu-pop">
+        {% set gm = gmail_url(l.bill_number, l.customer_ref) %}{% if gm %}<a href="{{ gm }}" target="_blank" rel="noopener">✉ Emails in Gmail</a>{% endif %}
+        <a href="/loads/{{ l.id }}">Open the load</a>
+        {% if l.driver_id and l.status == 'booked' %}<a href="/loads/{{ l.id }}#send">📨 Send to the driver…</a>{% endif %}
+        <a href="/loads/{{ l.id }}#bol">BOLs{% if b and b.drops %} ({{ b.ok }}/{{ b.drops }}){% endif %}</a>
+        {% for fl in (l.files or []) %}<a href="{{ fl.link }}" target="_blank" rel="noopener">📄 Rate con{% if (l.files | length) > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+        <a href="/loads/{{ l.id }}/edit">✎ Edit the load</a>
+        {% if l.driver_id %}<hr><a href="/drivers/{{ l.driver_id }}">{{ l.driver }}'s page</a>{% endif %}
+      </div></details></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if more_url %}<div class="hist-more" style="justify-content:center;padding:12px"><a class="btn" href="{{ more_url }}">Show more · {{ loads | length }} of {{ n_all }} shown</a></div>{% endif %}
+{% else %}
+<p class="empty">No loads match these filters.</p>
+{% endif %}
+</div>
+<aside class="peek" id="peek" hidden aria-label="Load"><div class="peek-in"></div></aside>

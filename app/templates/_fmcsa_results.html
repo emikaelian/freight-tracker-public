@@ -1,0 +1,25 @@
+{# v5.4.0: FMCSA registry entries for a broker's name - pick the one whose address matches the rate con (a list, not a table:
+   it sits inside the Factoring table) #}
+{% if err %}<p class="small bad-text" style="margin:6px 0 0">{{ err }}</p>
+{% elif not rows %}<p class="small muted" style="margin:6px 0 0">Nothing found for "{{ q }}" - try a shorter name (e.g. without LLC / Logistics).</p>
+{% else %}
+<p class="small muted" style="margin:6px 0">FMCSA registry - "{{ q }}". Pick the one whose address matches the broker's on the rate con{% if broker and broker.address %} (<strong>{{ broker.address }}</strong>){% endif %}.</p>
+<div class="ofm-list">
+  {% for r in rows %}
+  <div class="ofm-item">
+    <div class="ofm-name"><strong>{{ r.legal_name }}</strong>{% if r.dba %}<span class="small muted"> · DBA {{ r.dba }}</span>{% endif %}
+      {% if not r.allowed %}<span class="small warn-text"> · not allowed to operate</span>{% endif %}
+      <div class="small muted">{{ r.address or 'no address' }}{% if r.phone %} · {{ r.phone }}{% endif %}</div></div>
+    <div class="ofm-nums small"><span>MC <strong class="mono">{{ r.mc or '—' }}</strong></span><span>DOT <span class="mono">{{ r.dot or '—' }}</span></span></div>
+    <div class="ofm-go">{% if r.mc %}
+      {% if load_id %}<button type="button" class="btn small" data-otr-use="/factoring/otr/{{ load_id }}/use-mc"
+          data-mc="{{ r.mc }}" data-dot="{{ r.dot }}" data-legal="{{ r.legal_name }}" data-addr="{{ r.address }}" data-phone="{{ r.phone }}">Use this</button>
+      {% else %}<form method="post" action="/brokers/{{ broker.id }}/use"><input type="hidden" name="mc" value="{{ r.mc }}">
+          <input type="hidden" name="dot" value="{{ r.dot }}"><input type="hidden" name="legal_name" value="{{ r.legal_name }}">
+          <input type="hidden" name="address" value="{{ r.address }}"><input type="hidden" name="phone" value="{{ r.phone }}">
+          <button class="btn small">Use this</button></form>{% endif %}
+    {% else %}<span class="small muted">no MC</span>{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

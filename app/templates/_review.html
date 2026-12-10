@@ -1,0 +1,114 @@
+{% from "_macros.html" import live_open, status_tag %}
+{{ live_open(here) }}
+
+{% if twins %}{# v5.3.19 (owner): the same load # on 2 loads of a driver - merge them or keep both #}
+<h2 id="twins">Same load # on 2 loads <span class="muted">({{ twins|length }})</span></h2>
+<div class="card twin-card">
+  {% for g in twins %}
+  <div class="twin-g" data-key="tw-{{ g.bill_number }}-{{ g.loads[0].id }}">
+    <div class="twin-h"><strong>{{ g.driver or 'No driver' }}</strong> · Load <span class="mono">{{ g.bill_number }}</span></div>
+    {% set a = g.loads[0] %}
+    <table class="twin-t">
+      {% for l in g.loads %}
+      <tr><td class="muted small tw-k">{{ 'ABCDEFGH'[loop.index0] }}</td>
+        <td class="tw-r"><a href="/loads/{{ l.id }}?next=/review">{{ l.pu_place or '—' }} → {{ l.dr_place or '—' }}</a></td>
+        <td class="nowrap tw-d">PU {{ l.pickup_date | d('%m/%d') if l.pickup_date else '—' }}</td>
+        <td class="r nowrap tw-m">{{ l.total_usd | money }}</td>
+        <td class="nowrap tw-s">{{ status_tag(l.status, l.driver_id) }}{% if l.paid %} <span class="tag ok">check paid</span>{% endif %}{% if l.factored_at %} <span class="tag">factored</span>{% endif %}</td>
+        <td class="nowrap r tw-a">{% if not loop.first %}
+          <form method="post" action="/loads/{{ a.id }}/merge-twin" class="inline"><input type="hidden" name="other" value="{{ l.id }}"><input type="hidden" name="next" value="/loads?tab=review">
+            <button class="btn small primary" title="One load: the older one stays, the newest rate con sets the total and dates">Merge into {{ 'one' if g.loads | length == 2 else 'A' }}</button></form>
+          <form method="post" action="/loads/{{ a.id }}/not-twin" class="inline"><input type="hidden" name="other" value="{{ l.id }}"><input type="hidden" name="next" value="/loads?tab=review">
+            <button class="btn small">They're different loads</button></form>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="small muted" style="margin:0">{% if g.loads | selectattr('paid') | list or g.loads | selectattr('factored_at') | list %}Already paid or factored: what the newer rate con adds (detention…) goes on its own line - the next check and Factoring.{% else %}Merge: the older load stays; the newest rate con sets the total and dates.{% endif %}</p>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2>Loads to check <span class="muted">({{ loads|length }})</span></h2>
+<div class="card table-wrap">
+  {% if loads %}
+  {# v5.4.6 (owner 11/30): the reasons wrap inside the Why column - the table fits the screen, Why + buttons in sight #}
+  <table class="review-t">
+    <thead><tr><th>Driver</th><th>Bill #</th><th>Route</th><th>Pickup</th><th>Drop</th><th class="r">Rate</th><th>Why</th><th></th></tr></thead>
+    <tbody>
+    {% for l in loads %}
+      {% set fl = (l.files or [{}])[0] %}
+      <tr data-key="rv-{{ l.id }}">
+        <td><strong>{{ l.driver }}</strong></td>
+        <td class="mono">{{ l.bill_number or '—' }}</td>
+        <td><a href="/loads/{{ l.id }}?next=/review">{{ l.pickup_location or '—' }} → {{ l.drop_location or '—' }}</a></td>
+        <td class="nowrap">{{ l.pickup_date | d }}{% if fl.pickup_text %}<div class="muted small">PDF: {{ fl.pickup_text }}</div>{% endif %}</td>
+        <td class="nowrap">{{ l.drop_date | d }}{% if fl.drop_text %}<div class="muted small">PDF: {{ fl.drop_text }}</div>{% endif %}</td>
+        <td class="r">{{ l.total_usd | money }}</td>
+        <td class="why">{% for r in l.review_reasons %}<div class="tag warn">{{ r }}</div>{% endfor %}</td>
+        <td class="nowrap">
+          {% if fl.link %}<a class="btn small" href="{{ fl.link }}" target="_blank" rel="noopener">PDF</a>{% endif %}
+          {% if l.maybe_same_as %}
+          <form method="post" action="/loads/{{ l.id }}/merge" class="inline"><input type="hidden" name="next" value="/loads?tab=review"><button class="btn small primary" title="Merge this rate con into the earlier load">Merge</button></form>
+          <form method="post" action="/loads/{{ l.id }}/not-same" class="inline"><input type="hidden" name="next" value="/loads?tab=review"><button class="btn small">Different load</button></form>
+          {% elif l.review_reasons | select('startingwith', 'OTR: OTR says Call Office') | list %}
+          {# v5.4.4 / 5.4.5 (owner 11/30): after the phone call - OK for this broker's loads (note: on the load page) #}
+          <form method="post" action="/loads/{{ l.id }}/otr-ok" class="inline"><input type="hidden" name="next" value="/loads?tab=review">
+            <button class="btn small primary" title="You called OTR and they said it's fine - all this broker's loads can be sent to OTR until OTR's answer changes">✓ Called OTR — OK</button></form>
+          <a class="btn small" href="/loads/{{ l.id }}?next=/review#otr-call">Add a note…</a>
+          {% elif l.review_reasons | select('startingwith', 'Revised rate con:') | list %}
+          <form method="post" action="/loads/{{ l.id }}/apply-ratecon" class="inline"><input type="hidden" name="next" value="/loads?tab=review"><button class="btn small primary">Use revised</button></form>
+          <form method="post" action="/loads/{{ l.id }}/approve" class="inline"><button class="btn small" title="Keep the values you entered">Keep mine</button></form>
+          {% else %}
+          <a class="btn small primary" href="/loads/{{ l.id }}/edit?next=/review">Fix</a>
+          <form method="post" action="/loads/{{ l.id }}/approve" class="inline"><button class="btn small" title="Values are correct">Looks right</button></form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">Nothing to check. 🎉</p>{% endif %}
+</div>
+
+<h2>PDFs that couldn't be read <span class="muted">({{ failed|length }})</span></h2>
+<div class="card table-wrap">
+  {% if failed %}
+  <table>
+    <thead><tr><th>Driver</th><th>File</th><th>Reason</th><th class="r">Attempts</th><th>Last try</th><th></th></tr></thead>
+    <tbody>
+    {% for f in failed %}
+      <tr>
+        <td><strong>{{ f.driver }}</strong></td>
+        <td><a href="{{ f.web_link }}" target="_blank" rel="noopener">{{ f.name }}</a></td>
+        <td class="small">{{ f.last_error }}</td>
+        <td class="r">{{ f.attempts }}{% if f.attempts >= max_attempts %} <span class="tag bad">gave up</span>{% else %} <span class="tag">will retry</span>{% endif %}</td>
+        <td class="nowrap small">{{ f.processed_at | d('%m/%d %I:%M %p') }}</td>
+        <td class="nowrap">
+          <form method="post" action="/files/{{ f.drive_file_id }}/retry" class="inline"><button class="btn small primary">Retry</button></form>
+          <form method="post" action="/files/{{ f.drive_file_id }}/ignore" class="inline"><button class="btn small" title="Not a rate confirmation">Ignore</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">Every PDF was read successfully.</p>{% endif %}
+</div>
+
+{% if drive_errors %}
+<h2>PDFs that couldn't be moved or renamed in Drive <span class="muted">({{ drive_errors|length }})</span></h2>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Driver</th><th>File</th><th>Problem</th><th></th></tr></thead>
+    <tbody>
+    {% for f in drive_errors %}
+      <tr><td><strong>{{ f.driver }}</strong></td>
+          <td><a href="{{ f.web_link }}" target="_blank" rel="noopener">{{ f.name }}</a></td>
+          <td class="small">{{ f.drive_error }}</td>
+          <td>{% if f.load_id %}<a class="btn small" href="/loads/{{ f.load_id }}?next=/review">Open load</a>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="small muted" style="padding:0 16px 12px">The app retries every few minutes. Usually the fix is sharing the Unassigned folder and the driver's folder with the service account as <strong>Editor</strong>.</p>
+</div>
+{% endif %}
+</div>

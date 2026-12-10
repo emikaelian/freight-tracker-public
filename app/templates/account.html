@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}My account · Freight Tracker{% endblock %}
+{% block head %}<script src="/static/passkey.js?v=5.4.8" defer></script>{% endblock %}
+{% block content %}
+{# v5.0: every user's own page - password, Face ID, trusted devices, recovery codes #}
+<div class="page-head ph48">
+  <div><h1>My account</h1>
+    <p class="ph-sub">{{ user.full_name }} · {{ user.email }} · {{ user.role_name }}</p></div>
+</div>
+
+<div class="cards2">
+  {# v5.0.1: Face ID only on phones and tablets (passkey.js shows this card there; computers never see it) #}
+  <section class="card" data-phone-only hidden>
+    <h3>Face ID / Touch ID</h3>
+    <p class="small" style="margin:0 0 10px">Sign in on this phone with one look instead of your password and code.</p>
+    {% for p in passkeys %}
+    <div class="acc-row"><span><strong>{{ p.device or 'Device' }}</strong>
+      <span class="small muted">added {{ p.created_at | dt('%m/%d/%Y') }}{% if p.last_used_at %} · last used {{ p.last_used_at | dt }}{% endif %}</span></span>
+      <form method="post" action="/account/passkeys/{{ p.id }}/delete" class="inline"><button class="btn small">Remove</button></form></div>
+    {% endfor %}
+    <button type="button" class="btn primary" data-passkey-add data-passkey-only data-phone-only hidden>Add Face ID on this device</button>
+    <p class="small muted" data-passkey-unsupported hidden style="margin:6px 0 0">Face ID isn't available here - it needs the app's secure address (https) and a phone with Face ID or Touch ID.</p>
+    <p class="auth-err" data-passkey-error hidden></p>
+  </section>
+
+  <section class="card">
+    <h3>Password</h3>
+    <form method="post" action="/account/password" class="acc-form">
+      <input type="text" name="username" value="{{ user.email }}" autocomplete="username" hidden>
+      <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+      <label>New password <span class="hint">at least 12 characters</span><input type="password" name="password" minlength="12" autocomplete="new-password" required></label>
+      <label>New password again <input type="password" name="password2" minlength="12" autocomplete="new-password" required></label>
+      <button class="btn">Change password</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h3>Trusted devices</h3>
+    <p class="small" style="margin:0 0 6px">These skip the 6-digit code for 30 days (the password is still asked).</p>
+    {% for d in devices %}
+    <div class="acc-row"><span><strong>{{ d.device or 'Device' }}</strong>
+      <span class="small muted">until {{ d.expires_at | dt('%m/%d/%Y') }}{% if d.last_used_at %} · last used {{ d.last_used_at | dt }}{% endif %}</span></span>
+      <form method="post" action="/account/devices/{{ d.id }}/forget" class="inline"><button class="btn small">Remove</button></form></div>
+    {% else %}<p class="small muted" style="margin:0">None.</p>{% endfor %}
+  </section>
+
+  <section class="card">
+    <h3>Recovery codes</h3>
+    {% if new_codes %}
+    <div class="flash warn" role="status">New codes — save them now, they're shown only this once. The old codes no longer work.</div>
+    <ul class="rcodes">{% for c in new_codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
+    <p><button type="button" class="btn small" data-copy-codes="{{ new_codes | join('\n') }}">Copy</button>
+      <a class="btn small" download="freight-tracker-recovery-codes.txt" href="data:text/plain;charset=utf-8,{{ ('Freight Tracker recovery codes (' ~ user.email ~ ')\n\n' ~ new_codes | join('\n')) | urlencode }}">Download</a></p>
+    {% else %}
+    <p class="small" style="margin:0 0 10px"><strong>{{ codes_left }}</strong> of 10 left. Each one lets you in once if you lose your phone.</p>
+    <form method="post" action="/account/recovery-codes" class="inline" onsubmit="return confirm('Make 10 new codes? The old ones stop working.')">
+      <button class="btn small">Make new codes</button></form>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h3>Sign out everywhere</h3>
+    <p class="small" style="margin:0 0 10px">Signs you out on every phone and computer, this one too, and forgets the trusted devices.</p>
+    <form method="post" action="/account/sign-out-everywhere" class="inline"><button class="btn small">Sign out everywhere</button></form>
+  </section>
+</div>
+{% endblock %}

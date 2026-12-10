@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1e3a8a">
+  <title>{% block title %}Freight Tracker{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css?v=5.4.8">
+  <script src="/static/vendor/htmx.min.js?v=2.0.11" defer></script>
+  <script src="/static/app.js?v=5.4.8" defer></script>
+  <script src="/static/ptr.js?v=5.4.8" defer></script>
+  {# v5.0: installable web app (Add to Home Screen) #}
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Freight">
+  
+  <meta name="ft-here" content="{% block here %}{{ self.title() | replace(' · Freight Tracker', '') }}{% endblock %}">
+  {% block head %}{% endblock %}
+</head>
+<body data-live="{{ 1 if live_on else 0 }}" data-bols="{{ nav_bols }}" data-bols-all="{{ nav_bols_all }}" data-chat="{{ 1 if chat_on else 0 }}" data-chat-last="{{ chat_last or 0 }}" data-msgs="{{ nav_msgs or 0 }}" class="{{ 'compact' if compact }}">
+{% if test_mode %}<div class="test-bar" role="note"><strong>TEST</strong> · test copy — emails go only to the test address, Telegram only to drivers linked here</div>{% endif %}
+{% macro icon(name) -%}
+<svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if name == 'today' %}<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M8 14h3"/>
+{%- elif name == 'loads' %}<rect x="2" y="7" width="13" height="10" rx="1"/><path d="M15 10h4l3 3v4h-7"/><circle cx="6.5" cy="18" r="1.7"/><circle cx="17.5" cy="18" r="1.7"/>
+{%- elif name == 'fleet' %}<path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 1 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.3"/>
+{%- elif name == 'chat' %}<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/>
+{%- elif name == 'bols' %}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>
+{%- elif name == 'drivers' %}<path d="M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-.1M20 19v-1a3 3 0 0 0-2-2.8"/>
+{%- elif name == 'trucks' %}<path d="M2 7h12v9H2zM14 10h4l4 4v2h-8"/><circle cx="6" cy="18.5" r="1.7"/><circle cx="18" cy="18.5" r="1.7"/>
+{%- elif name == 'trailers' %}<path d="M2 6h17v10H2zM19 13h3"/><circle cx="6" cy="18.5" r="1.7"/><circle cx="11" cy="18.5" r="1.7"/>
+{%- elif name == 'preloads' %}<path d="M4 7l8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/>
+{%- elif name == 'shipper' %}<path d="M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4"/>
+{%- elif name == 'factoring' %}<path d="M12 2v20M17 6.5c-1-1.5-2.8-2-5-2-2.8 0-4.5 1.3-4.5 3.2 0 4.6 10 2.4 10 7.4 0 2-1.9 3.4-5 3.4-2.4 0-4.4-.8-5.5-2.5"/>
+{%- elif name == 'settle' %}<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>
+{%- elif name == 'user' %}<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>
+{%- elif name == 'logout' %}<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>
+{%- elif name == 'search' %}<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+{%- elif name == 'reports' %}<path d="M4 20V11M10 20V5M16 20v-6M22 20H2"/>
+{%- elif name == 'fuel' %}<path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M3 21h13M15 8h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V9l-3-3M7 7h5v4H7z"/>
+{%- elif name == 'inbox' %}<path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1.5 2.5h5L16 13h5"/>
+{%- elif name == 'review' %}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v4M12 18h.01"/>
+{%- elif name == 'more' %}<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>
+{%- elif name == 'settings' %}<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+{%- endif %}</svg>
+{%- endmacro %}
+
+{% macro side(href, key, label, ico, badge=0, bad=False, extra='') -%}
+<a href="{{ href }}" class="{{ 'on' if nav_key == key }}" {{ 'aria-current=page' if nav_key == key }} title="{{ label }}">{{ icon(ico) }}<span class="lbl">{{ label }}</span>{% if badge %}<span class="pill{{ ' bad' if bad }}"{{ extra | safe }}>{{ badge }}</span>{% elif extra %}<span class="pill"{{ extra | safe }} hidden>0</span>{% endif %}</a>
+{%- endmacro %}
+<header class="topbar">{# v4.8: only on a phone - the menu is on the left on a computer #}
+  <button type="button" class="brand" id="brand-toggle" aria-controls="sidenav" aria-expanded="false" title="Menu">
+    <span class="logo" aria-hidden="true">FT</span><span class="brand-name">Freight Tracker</span></button>
+  <button type="button" class="top-search" data-focus-search aria-label="Search">{{ icon('search') }}</button>
+  {% if live_on %}<span class="live-dot" id="live-dot" title="Live updates" aria-hidden="true"></span>{% endif %}
+</header>
+<div class="shell">
+<div class="side-backdrop" id="side-backdrop" hidden></div>
+<nav class="sidenav" aria-label="Main" id="sidenav">
+  <a class="side-brand" href="/today"><span class="logo" aria-hidden="true">FT</span><span><strong>Freight Tracker</strong><small>{{ company_name or 'Dispatch' }}</small></span></a>
+  <form class="gsearch" method="get" action="/search" role="search">
+    {{ icon('search') }}<input type="search" name="q" value="{{ search_q or '' }}" placeholder="Search or do…" aria-label="Search" autocomplete="off" id="gsearch">
+    <kbd>/</kbd>
+  </form>
+  {# v4.8.6: only the menu items refresh live (their counts) - the search box above must not be replaced while you type #}
+  <div class="side-items" id="side-badges">
+  {# v5.0: each item only for roles that may see it (Settings -> Roles) #}
+  {% if can('loads') or can('map') %}<span class="sep">Dispatch</span>{% endif %}
+  {% if can('loads') %}
+  {{ side('/today', 'today', 'Today', 'today', nav_problems, True) }}
+  {{ side('/loads', 'loads', 'Loads', 'loads') }}
+  {{ side('/loads?tab=unassigned', 'unassigned', 'Unassigned', 'inbox', nav_unassigned, True) }}
+  {{ side('/loads?tab=review', 'review', 'Needs review', 'review', nav_review, True) }}
+  {{ side('/today?view=preloads', 'preloads', 'Preloads', 'preloads', nav_pre) }}
+  {{ side('/shipper-list', 'shipper', 'Shipper list', 'shipper') }}
+  {% endif %}
+  {% if can('map') %}{{ side('/fleet/map', 'map', 'Map', 'fleet') }}{% endif %}
+  {% if can('bols') or can('loads') %}<span class="sep">Paperwork</span>{% endif %}
+  {% if can('bols') %}{{ side('/bols', 'bols', 'BOLs', 'bols', nav_bols_all, True, ' data-bol-pill') }}{% endif %}
+  {% if can('loads') %}{{ side('/files', 'files', 'Rate cons', 'shipper') }}{% endif %}
+  {% if can('factoring') or can('settlements') or can('fuel') or can('reports') %}<span class="sep">Money</span>{% endif %}
+  {% if can('factoring') %}{{ side('/factoring', 'factoring', 'Factoring', 'factoring', nav_factoring) }}{% endif %}
+  {% if can('settlements') %}{{ side('/settlements', 'settlements', 'Settlements', 'settle') }}{% endif %}
+  {% if can('fuel') %}{{ side('/settlements/fuel', 'fuel', 'Fuel reports', 'fuel') }}{% endif %}
+  {% if can('reports') %}{{ side('/reports', 'reports', 'Reports', 'reports') }}{% endif %}
+  {% if can('fleet') or (chat_on and can('messages')) %}<span class="sep">People &amp; fleet</span>{% endif %}
+  {% if can('fleet') %}{{ side('/fleet/drivers', 'drivers', 'Drivers', 'drivers') }}{% endif %}
+  {% if chat_on and can('messages') %}{{ side('/messages', 'messages', 'Chat', 'chat', nav_msgs, True, ' data-msg-pill') }}{% endif %}
+  {% if can('fleet') %}
+  {{ side('/fleet/trucks', 'trucks', 'Trucks', 'trucks') }}
+  {{ side('/fleet/trailers', 'trailers', 'Trailers', 'trailers') }}
+  {% endif %}
+  <span class="grow"></span>
+  {% if can('settings') %}{{ side('/settings', 'settings', 'Settings', 'settings', nav_settings, False, ' data-tg-pill') }}
+  {% elif is_super %}{{ side('/settings/users', 'settings', 'Users', 'settings') }}{% endif %}
+  {{ side('/account', 'account', (me.full_name or me.email or 'My account') if me else 'My account', 'user') }}
+  {{ side('/logout', 'logout', 'Log out', 'logout') }}
+  </div>
+</nav>
+<nav class="mainnav" aria-label="Main" id="nav-badges">{# v4.8: phone - Today, BOLs, Chat, More #}
+  <a href="/today" class="{{ 'on' if area == 'today' }}">{{ icon('today') }}<span>Today</span>{% if nav_problems %}<span class="pill bad">{{ nav_problems }}</span>{% endif %}</a>
+  {% if can('bols') %}<a href="/bols" class="{{ 'on' if area == 'bols' }}">{{ icon('bols') }}<span>BOLs</span><span class="pill" data-bol-pill{% if not nav_bols_all %} hidden{% endif %}>{{ nav_bols_all }}</span></a>{% endif %}
+  {% if chat_on and can('messages') %}<a href="/messages" class="{{ 'on' if area == 'messages' }}">{{ icon('chat') }}<span>Chat</span><span class="pill bad" data-msg-pill{% if not nav_msgs %} hidden{% endif %}>{{ nav_msgs }}</span></a>{% endif %}
+  <button type="button" data-more-menu>{{ icon('more') }}<span>More</span></button>
+</nav>
+<main{% block main_attrs %}{% endblock %}>{# v5.3.9: data-soft = buttons work without reloading (app.js) #}
+  {% block backlink %}{% endblock %}
+  {% for flash in flashes %}<div class="flash {{ flash.kind }}" role="status">{{ flash.msg }}</div>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<div id="jobs" class="jobs no-print" aria-live="polite" hidden></div>{# v5.4.2: background sends - progress + "done" notices #}
+</body>
+</html>

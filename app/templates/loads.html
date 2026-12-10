@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import live_open, status_tag, kpis %}
+{% block title %}Loads · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/loads"{% endblock %}
+{% block content %}
+{# v4.8 boards AZ + BI: number cards, tabs, one quiet table, ⋮ per row, a row opens the load on the side #}
+<div class="page-head ph48">
+  <div><h1>{{ {'unassigned': 'Unassigned loads', 'review': 'Needs review'}.get(tab, 'Loads') }}</h1>
+    <p class="ph-sub">{% if tab == 'unassigned' %}Rate cons in the Unassigned folder — pick the driver and the RC moves to his folder
+      {% elif tab == 'review' %}Rate cons the app couldn't read cleanly, changed rate cons, Drive problems
+      {% else %}Every load, newest pickup first · click a row to look at it without leaving the list{% endif %}</p></div>
+  <div class="head-right">
+    {% if tab not in ('unassigned', 'review') %}<a class="btn small" href="/brokers" title="Every broker: MC #, OTR broker check, all their loads">Brokers</a>{% endif %}
+    {% if tab not in ('unassigned', 'review') %}<a class="btn small" href="/export.csv?{{ export_qs }}">⤓ Excel (CSV)</a>{% endif %}
+    <form method="post" action="/sync" class="inline"><button class="btn small" title="Look in Google Drive for new rate cons now">↻ Check Drive now</button></form>
+    {% if can('loads', 'edit') %}<a class="btn small primary" href="/loads/new">＋ New load</a>{% endif %}
+  </div>
+</div>
+{% if tab not in ('unassigned', 'review') %}{{ kpis(cards) }}{% endif %}
+{% if tab not in ('unassigned', 'review') %}
+<nav class="tabs" aria-label="Loads">
+  <a href="/loads" class="{{ 'on' if tab == 'all' }}">All</a>
+  <a href="/loads?tab=today" class="{{ 'on' if tab == 'today' }}">Today</a>
+  <a href="/loads?tab=road" class="{{ 'on' if tab == 'road' }}">On the road</a>
+  {% if n_wait is defined %}<a href="/loads?tab=wait" class="{{ 'on' if tab == 'wait' }}">Waiting for BOL<span class="count">{{ n_wait }}</span></a>{% else %}<a href="/loads?tab=wait">Waiting for BOL</a>{% endif %}
+</nav>
+{% endif %}
+{% if tab == 'unassigned' %}{% include "_unassigned.html" %}
+{% elif tab == 'review' %}{% include "_review.html" %}
+{% else %}{% include "_loads_all.html" %}{% endif %}
+{% endblock %}

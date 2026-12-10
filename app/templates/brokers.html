@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Brokers · Freight Tracker{% endblock %}
+{% block main_attrs %} data-soft="/brokers"{% endblock %}
+{% block content %}
+{# v5.4.0 (owner, 11/24): every broker we've hauled for - MC # (OTR needs it), OTR's broker check, the loads #}
+<div class="page-head ph48">
+  <div><h1>Brokers</h1><p class="ph-sub">{{ rows | length }} brokers · {{ n_mc }} with an MC # · open one to see all its loads</p></div>
+  <div class="head-right"><a class="btn small" href="/loads">← Loads</a></div>
+</div>
+<div class="fl-bar">
+  <form method="post" action="/brokers/check-mc" class="inline-form br-quick" title="A broker you haven't hauled for yet - OTR says if they'll factor its invoices">
+    <label>Check a broker with OTR<input name="mc" inputmode="numeric" maxlength="12" placeholder="MC #"></label>
+    <button class="btn small">Check</button>
+  </form>
+  <input type="search" class="fl-q" data-row-filter="#br-list" placeholder="Search broker, MC #, city…" aria-label="Search brokers" autocomplete="off">
+</div>
+<section class="card table-wrap fl-table" style="padding:0">
+  <table id="br-list" class="br-list">
+    <thead><tr><th>Broker</th><th>MC #</th><th>OTR</th><th class="r">Loads</th><th class="r fl-ph-off">Total</th><th class="fl-ph-off">Last load</th></tr></thead>
+    <tbody>
+    {% for b in rows %}
+      <tr data-q="{{ [b.name, b.legal_name, b.mc, b.dot, b.address] | select | join(' ') | lower }}" data-key="br-{{ b.id }}">
+        <td><a href="/brokers/{{ b.id }}"><strong>{{ b.name }}</strong></a>{% if b.address %}<div class="small muted">{{ b.address }}</div>{% endif %}</td>
+        <td class="mono">{{ b.mc or '' }}{% if not b.mc %}<span class="tag warn">no MC</span>{% endif %}</td>
+        <td>{% if b.otr_status %}<span class="tag {{ {'approved': 's-done', 'call': 'warn', 'not': 'bad'}.get(b.otr_status, '') }}" title="{{ b.otr_message or '' }}{{ (' · ' ~ (b.otr_checked_at | dt('%m/%d'))) if b.otr_checked_at }}">{{ words.get(b.otr_status, b.otr_status) }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+        <td class="r">{{ b.n }}</td>
+        <td class="r fl-ph-off">{{ b.total | money }}</td>
+        <td class="fl-ph-off">{{ b.last | d('%m/%d/%Y') if b.last else '—' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No brokers yet - they come from the loads.</td></tr>
+    {% endfor %}
+      <tr class="fl-none" hidden><td colspan="6" class="muted">No broker matches the search.</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endblock %}

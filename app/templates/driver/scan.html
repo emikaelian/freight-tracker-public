@@ -1,0 +1,115 @@
+{% extends "driver/_base.html" %}
+{% block title %}{{ 'Scan BOL' if what == 'bol' else 'Add a document' }} · Freight{% endblock %}
+{% block main %}
+{# v5.2 the scanner: the phone finds the page, straightens it and cleans it (OpenCV, on the phone). Steps: start / setup ->
+   camera -> check the pages -> send. Pages that can't be sent (no signal) wait on the phone (outbox.js). #}
+{% set l = x.load %}
+{% if read_only %}
+<section class="dapp-card"><strong>View as driver is read only.</strong>
+  <span class="dapp-sub">This is where {{ drv.name.split(' ')[0] }} scans his BOLs and documents.</span>
+  <a class="dapp-btn dapp-wide" href="{{ back }}">Back to the load</a></section>
+{% else %}
+{% set cfg = {'post': post, 'back': back, 'what': what, 'stop': target if what == 'bol' else '', 'cv': cv_js, 'ml': '/static/vendor/doccorner/',
+              'bill': l.bill_number or ('#' ~ l.id)} %}
+<div id="scan" class="scn" data-cfg='{{ cfg | tojson }}'>
+
+  {# ---- start (BOL) / setup (other document) ---- #}
+  <section class="scn-step scn-start" data-step="start">
+    <a class="dapp-back" href="{{ back }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>{{ l.bill_number or ('Load #' ~ l.id) }}</a>
+    {% if what == 'bol' %}
+    <h1 class="scn-h1">Scan BOL</h1>
+    <p class="scn-for">{{ target_text }}</p>
+    {% else %}
+    <h1 class="scn-h1">Add a document</h1>
+    <div class="scn-kinds" role="radiogroup" aria-label="What is it?">
+      {% for k, v in kinds.items() %}<label class="scn-kind"><input type="radio" name="kind" value="{{ k }}" {{ 'checked' if loop.first }}
+        data-amount="{{ 1 if k in with_amount else 0 }}" data-photo="{{ 1 if k == 'photos' else 0 }}"><span>{{ {'lumper': '🧾', 'scale': '⚖️', 'times': '⏱', 'receipt': '🧾', 'photos': '📷', 'other': '📄'}[k] }} {{ v }}</span></label>{% endfor %}
+    </div>
+    <label class="scn-field" data-for-other hidden>Name<input name="title" maxlength="60" placeholder="e.g. Washout receipt" autocomplete="off"></label>
+    <div class="scn-cap">For which stop?</div>
+    <div class="scn-stops" role="radiogroup" aria-label="For which stop?">
+      {% for s in stops %}<label><input type="radio" name="stop" value="{{ s.id }}" {{ 'checked' if loop.first }}><span>{{ s.short }}</span></label>{% endfor %}
+      <label><input type="radio" name="stop" value="" {{ 'checked' if not stops }}><span>Whole load</span></label>
+    </div>
+    <label class="scn-field" data-for-amount><span>Amount <span class="dapp-sub">(optional)</span></span>
+      <input name="amount" inputmode="decimal" placeholder="$ 0.00" autocomplete="off"></label>
+    {% endif %}
+    <p class="scn-msg" data-msg hidden></p>
+    <button type="button" class="dapp-btn dapp-primary dapp-wide" data-start="camera">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span data-start-label>Scan</span></button>
+    <button type="button" class="dapp-btn dapp-wide" data-start="native" data-native-btn>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span data-native-label>Phone camera (sharpest)</span></button>
+    <button type="button" class="dapp-btn dapp-wide" data-start="photos">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>Pick from photos</button>
+    <p class="dapp-sub scn-note" data-loading>Getting the scanner ready…</p>
+  </section>
+
+  {# ---- camera ---- #}
+  <section class="scn-step scn-cam" data-step="camera" hidden>
+    <video playsinline muted autoplay></video>
+    <svg class="scn-quad" aria-hidden="true"><polygon points=""/></svg>
+    <div class="scn-flash" aria-hidden="true"></div>
+    <div class="scn-camtop">
+      <button type="button" class="scn-x" data-act="close" aria-label="Close">✕</button>
+      <button type="button" class="scn-chip on" data-act="auto" aria-pressed="true">Auto</button>
+      <button type="button" class="scn-chip" data-act="torch" hidden aria-pressed="false">⚡ Light</button>
+      <button type="button" class="scn-chip" data-act="native" data-native-btn aria-label="Phone camera (sharpest)">HD</button>
+      <button type="button" class="scn-chip" data-act="photos" aria-label="Pick from photos">🖼</button>
+    </div>
+    <span class="scn-res" data-res aria-hidden="true"></span>
+    <div class="scn-hint" data-hint>Point at the page</div>
+    <div class="scn-cambar">
+      <button type="button" class="scn-thumbs" data-act="review" aria-label="Check the pages"><img alt=""><span class="scn-count">0</span></button>
+      <button type="button" class="scn-shutter" data-act="shoot" aria-label="Take the page"><span></span></button>
+      <button type="button" class="scn-done" data-act="review">Done</button>
+    </div>
+  </section>
+
+  {# ---- check the pages ---- #}
+  <section class="scn-step scn-review" data-step="review" hidden>
+    <div class="scn-bar"><button type="button" data-act="discard">✕</button><strong data-page-title>Page 1</strong><button type="button" data-act="retake">Retake</button></div>
+    <div class="scn-view"><img data-big alt="The page"></div>
+    <p class="scn-warn" data-warn hidden></p>
+    <div class="scn-modes" role="radiogroup" aria-label="Look" data-modes>
+      <button type="button" data-mode="color">Color</button><button type="button" data-mode="gray">Gray</button><button type="button" data-mode="clean">Clean B&amp;W</button>
+    </div>
+    <div class="scn-tools">
+      <button type="button" data-act="crop" data-paper-only><span>⤢</span>Crop</button>
+      <button type="button" data-act="rotate"><span>↻</span>Rotate</button>
+      <button type="button" data-act="delete"><span>🗑</span>Delete</button>
+      <button type="button" data-act="add"><span>＋</span>Add page</button>
+    </div>
+    <div class="scn-strip" data-strip></div>
+    <div class="scn-move" data-move hidden><button type="button" data-act="left">◀ Move</button><button type="button" data-act="right">Move ▶</button></div>
+    <div class="scn-foot">
+      <p class="scn-msg" data-send-msg hidden></p>
+      <button type="button" class="dapp-btn dapp-primary dapp-wide" data-act="send">Send</button>
+      <p class="dapp-sub scn-note" data-for-text></p>
+    </div>
+  </section>
+
+  {# ---- fix the corners ---- #}
+  <section class="scn-step scn-crop" data-step="crop" hidden>
+    <div class="scn-bar"><button type="button" data-act="crop-cancel">Cancel</button><strong data-crop-title>Crop</strong><button type="button" data-act="crop-done">Done</button></div>
+    <div class="scn-cropbox" data-cropbox><img data-cropimg alt="">
+      <svg class="scn-cropq" aria-hidden="true"><polygon points=""/></svg>
+      <span class="scn-h" data-h="0"></span><span class="scn-h" data-h="1"></span><span class="scn-h" data-h="2"></span><span class="scn-h" data-h="3"></span>
+      <div class="scn-mag" data-mag hidden></div></div>
+    <p class="dapp-sub scn-note">Drag a corner to the corner of the page.</p>
+  </section>
+
+  {# ---- no signal: kept on the phone ---- #}
+  <section class="scn-step scn-start" data-step="queued" hidden>
+    <h1 class="scn-h1">Saved on your phone</h1>
+    <p class="dapp-note wait">📶 No signal right now. It sends by itself as soon as the app is open and you're back online - you don't need to scan it again.</p>
+    <a class="dapp-btn dapp-primary dapp-wide" href="{{ back }}">Back to the load</a>
+  </section>
+
+  <div class="scn-busy" data-busy hidden><span class="scn-spin" aria-hidden="true"></span><strong data-busy-text>Working…</strong></div>
+  <input type="file" accept="image/*" multiple hidden data-file>
+</div>
+<script src="{{ scan_js }}?v={{ version }}" defer></script>
+{% endif %}
+{% endblock %}

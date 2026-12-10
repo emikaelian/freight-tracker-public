@@ -1,0 +1,9 @@
+# Laptop only (test copy): copy this file to docker-compose.override.yml - docker compose reads it by itself.
+# It opens the app on http://localhost:8000 and doesn't start Caddy (Caddy needs the real domain).
+# docker-compose.override.yml is in .gitignore, so it never goes to the server.
+services:
+  web:
+    ports:
+      - "127.0.0.1:8000:8000"
+  caddy:
+    profiles: ["server-only"]

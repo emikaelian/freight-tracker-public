@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}No access · Freight Tracker{% endblock %}
+{% block content %}
+{# v5.0: a page or action this role may not use (Settings -> Roles) #}
+<section class="card no-access">
+  <h1>You don't have access</h1>
+  <p>Your role ({{ me.role_name if me else '' }}) can't {{ 'change things in' if need == 'edit' else 'open' }} <strong>{{ area_label }}</strong>.
+    If you need it, ask your super admin to change your role in Settings → Roles.</p>
+  <p>{% if can('loads') %}<a class="btn" href="/today">Go to Today</a> {% endif %}<a class="btn" href="/account">My account</a></p>
+</section>
+{% endblock %}

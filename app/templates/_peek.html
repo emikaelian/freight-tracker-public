@@ -1,0 +1,33 @@
+{% from "_macros.html" import status_tag %}
+{# v4.8: the load on the side of the Loads list #}
+{% set stops = l.stops or [] %}
+<div class="peek-head">
+  <span class="cap">Load</span>
+  <button type="button" class="peek-x" data-peek-close aria-label="Close">✕</button>
+</div>
+<h2 class="mono" style="margin:0 0 2px">{{ l.bill_number or ('#' ~ l.id) }} {{ status_tag(l.status, l.driver_id) }}</h2>
+<p class="small muted" style="margin:0 0 10px">{{ l.broker_name or '' }}{% if l.customer_ref %} · Ref {{ l.customer_ref }}{% endif %}</p>
+<div class="peek-kv">
+  <span>Driver</span><b>{% if l.driver_id %}<a href="/drivers/{{ l.driver_id }}">{{ l.driver }}</a>{% else %}<span class="warn-text">not assigned</span>{% endif %}</b>
+  <span>Truck · trailer</span><b>{{ l.truck_number or '—' }} · {{ l.trailer_number or '—' }}</b>
+  <span>Rate</span><b>{{ l.total_usd | money }}{% if l.route_miles %} <span class="muted small">· {{ l.route_miles | miles }} mi · {{ l.rate_per_mile | rpm }}/mi</span>{% endif %}</b>
+  <span>Driver's check</span><b class="small">{% if pw and pw.week %}<a href="/settlements?week={{ pw.week.isoformat() }}&driver={{ l.driver_id }}">week of {{ pw.week | d('%m/%d') }}</a>{% else %}<span class="muted">when the BOL is in</span>{% endif %}</b>
+</div>
+<div class="peek-stops">
+{% for st in stops %}
+  <div class="ps {{ st.kind }}"><span class="ps-dot"></span>
+    <div><span class="cap">{{ 'Pick-up' if st.kind == 'pickup' else 'Drop' }}{% if st.date %} · {{ st.date | ymd }}{% endif %}</span>
+      <div>{{ st.name or '—' }}</div>{% if st.address %}<div class="small muted">{{ st.address }}</div>{% endif %}</div></div>
+{% endfor %}
+</div>
+<div class="peek-bols small">
+  <span class="cap">BOLs</span>
+  {% for b in bols %}<div>{{ 'SOLO BOL (all stops)' if b.all_stops else ('Drop ' ~ (b.seq - 1) if b.seq else 'BOL') }} · {{ b.status }} · {{ b.received_at | dt('%a %m/%d %I:%M %p') }}</div>
+  {% else %}<div class="muted">none yet</div>{% endfor %}
+</div>
+<div class="peek-acts">
+  <a class="btn small primary" href="/loads/{{ l.id }}">Open the load</a>
+  {% if l.driver_id and l.status == 'booked' %}<a class="btn small" href="/loads/{{ l.id }}#send">📨 Send to driver</a>{% endif %}
+  <a class="btn small" href="/loads/{{ l.id }}/edit">✎ Edit</a>
+  {% for fl in (l.files or []) %}<a class="btn small" href="{{ fl.link }}" target="_blank" rel="noopener">📄 RC{% if (l.files | length) > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+</div>

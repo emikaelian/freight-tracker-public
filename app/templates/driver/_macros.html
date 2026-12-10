@@ -1,0 +1,10 @@
+{% macro pill(status, words) -%}
+<span class="dapp-pill st-{{ status }}">{{ words.get(status, status) }}</span>
+{%- endmacro %}
+{% macro bolmark(b, late=True) -%}
+{% if b == 'ok' %}<span class="dapp-bol ok">BOL ✓</span>
+{% elif b == 'review' %}<span class="dapp-bol rv">BOL sent</span>
+{% elif b == 'rejected' %}<span class="dapp-bol bad">BOL rejected</span>
+{% elif b == 'missing' and late %}<span class="dapp-bol miss">BOL missing</span>{% endif %}
+{%- endmacro %}
+{% macro route(r) -%}{{ r.pu_place or '—' }} → {{ r.dr_place or '—' }}{%- endmacro %}

@@ -1,0 +1,27 @@
+{% extends "driver/_base.html" %}
+{% set plain = true %}
+{% block title %}Driver app · Freight{% endblock %}
+{% block main %}
+<section class="dapp-card dapp-auth">
+  <div class="auth-brand"><span class="logo" aria-hidden="true">FT</span><h1>Freight Tracker</h1></div>
+  {% if inv %}
+  <h2 class="dapp-h0">Hi {{ inv.driver_name.split(' ')[0] }}</h2>
+  <p>Set up Face ID once - after that you open the app and sign in with one look. No password.</p>
+  <div data-inapp-hint hidden class="dapp-hint">
+    <strong>Open this page in Safari first.</strong>
+    <span>Face ID can't be set up inside the Gmail app. Tap <span class="dapp-key">⋯</span> or the compass icon at the bottom,
+      then <span class="dapp-key">Open in Safari</span>{# Android: Open in Chrome #}.</span>
+    <button type="button" class="dapp-btn dapp-quiet" data-copy-codes="{{ request.url }}">Copy link</button>
+  </div>
+  <button type="button" class="dapp-btn dapp-wide dapp-primary" data-invite-setup="{{ token }}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M9 9v1M15 9v1M12 9v4h-1M9.5 15.5a3.5 3.5 0 0 0 5 0"/></svg>
+    Set up Face ID</button>
+  <p class="auth-err" data-passkey-error hidden></p>
+  <p class="dapp-sub">This link works once and is only for you.</p>
+  {% else %}
+  <h2 class="dapp-h0">This link doesn't work any more</h2>
+  <p>It was already used, it's older than 48 hours, or a newer invite was sent. Ask dispatch to send you a new invite.</p>
+  <a class="dapp-btn dapp-wide" href="/d/login">Sign in</a>
+  {% endif %}
+</section>
+{% endblock %}

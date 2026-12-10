@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Week sheet · Freight Tracker{% endblock %}
+{% block here %}Reports · Week sheet{% endblock %}
+{% block backlink %}<a class="back-link" data-back href="/reports" hidden>← Reports</a>{% endblock %}
+{% block main_attrs %} data-soft="/reports /reports/weeksheet"{% endblock %}
+{% block content %}
+{# v5.3.7 Reports → Week sheet: the week sheet (moved from Today) - only the loads sent to the driver or already Loaded / Delivered #}
+<div class="page-head">
+  <div>
+    <h1>Week sheet · week {{ sheet.start.strftime('%a %m/%d') }} – {{ sheet.end.strftime('%a %m/%d') }}</h1>
+    <p class="hint">only the loads sent to the driver (or already loaded / delivered) · Mon–Sun, by pickup day</p>
+  </div>
+  <div class="week-nav">
+    <a class="btn small" href="/reports/weeksheet?date={{ sheet.prev.isoformat() }}" aria-label="Previous week">‹ Prev</a>
+    <a class="btn small {{ 'primary' if sheet.this_week }}" href="/reports/weeksheet">This week</a>
+    <a class="btn small" href="/reports/weeksheet?date={{ sheet.next.isoformat() }}" aria-label="Next week">Next ›</a>
+  </div>
+</div>
+<section class="sa-sec ws-wrap" id="sheet">
+  <div class="ws-top">
+    <span><strong>{{ '${:,.0f}'.format(sheet.total) }}</strong> · {{ sheet.n }} load{{ '' if sheet.n == 1 else 's' }} · {{ sheet.cards | length }} driver{{ '' if sheet.cards | length == 1 else 's' }}</span>
+    <span class="sa-head">
+      <a class="btn small" href="/reports/weeksheet.xlsx?date={{ sheet.start.isoformat() }}">Excel</a>
+      <button type="button" class="btn small" onclick="window.print()">Print</button></span>
+  </div>
+  <div class="ws-grid">
+    {% for c in sheet.cards %}
+    <section class="ws-card">
+      <div class="ws-h">
+        <span class="ws-n">{{ loop.index }}</span>
+        <a class="ws-name" href="/drivers/{{ c.driver_id }}">{{ c.name | upper }}</a>
+        <span class="ws-eq mono">{% if c.truck or c.trailer %}{{ c.truck or '—' }}-{{ c.trailer or '—' }}{% else %}<span class="muted">no truck</span>{% endif %}</span>
+        <span class="ws-note"> </span>
+      </div>
+      <div class="ws-cols"><span class="ws-box"></span><span>PU</span><span></span><span>AMOUNT</span><span>DEL</span></div>
+      {% for x in c.loads %}
+      <div class="ws-row {{ x.status }}">
+        <span class="ws-box"></span>
+        <a class="ws-pu" href="/loads/{{ x.id }}" title="Load {{ x.bill_number or x.id }}{{ ' · leg ' ~ x.leg if x.leg }} · {{ x.pu_day.strftime('%a %m/%d') }} {{ x.pu }}{{ ' · preload ' ~ x.trailer if x.preload and x.trailer }}"><span class="ws-d">{{ x.pu_day.strftime('%a') }}</span><span class="ws-c">{% if x.preload and x.trailer %}<span class="pre-trl">{{ x.trailer }}</span> {% endif %}{{ x.pu }}</span></a>
+        <span></span>
+        <span class="ws-amt">{{ '${:,.0f}'.format(x.amount) if x.amount is not none else '—' }}</span>
+        <a class="ws-del" href="/loads/{{ x.id }}" title="{{ x.dr_day.strftime('%a %m/%d') if x.dr_day }} {{ x.dr }}"><span class="ws-d">{{ x.dr_day.strftime('%a') if x.dr_day }}</span><span class="ws-c">{{ x.dr }}</span></a>
+      </div>
+      {% endfor %}
+      {% for i in range([5 - c.loads | length, 0] | max) %}<div class="ws-row ws-blank"><span class="ws-box"></span><span></span><span></span><span></span><span></span></div>{% endfor %}
+      <div class="ws-total"><span class="ws-box"></span><span class="muted">{{ c.loads | length }} load{{ '' if c.loads | length == 1 else 's' }}</span><span></span><strong>{{ '${:,.0f}'.format(c.total) }}</strong><span></span></div>
+    </section>
+    {% else %}<p class="muted">No loads sent to drivers for this week yet.</p>{% endfor %}
+  </div>
+  <p class="small muted ws-legend sl-noprint">Grey = booked (sent) · blue = loaded · green = delivered · yellow trailer = preload. Click a line to open the load.</p>
+</section>
+{% endblock %}
